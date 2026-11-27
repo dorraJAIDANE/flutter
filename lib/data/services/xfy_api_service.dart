@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:http_parser/http_parser.dart';
 import '../../core/constants/api_constants.dart';
 import '../models/client_model.dart';
 import '../models/daily_budget_model.dart';
@@ -787,6 +789,88 @@ class XfyApiService {
     return [];
   }
 
+  /// Détecte le vrai type MIME `image/*` à partir des octets magiques et de l'extension
+  /// (indispensable sur iOS/Android car `http.MultipartFile.fromPath` envoie `application/octet-stream` par défaut,
+  /// ce qui faisait rejeter les fichiers `.png`/`.jpg` par `ProduitController` avec « n'est pas une image »).
+  static MediaType detectImageMediaType(String path, [List<int>? headerBytes]) {
+    if (headerBytes != null && headerBytes.length >= 4) {
+      // PNG: 89 50 4E 47
+      if (headerBytes[0] == 0x89 &&
+          headerBytes[1] == 0x50 &&
+          headerBytes[2] == 0x4E &&
+          headerBytes[3] == 0x47) {
+        return MediaType('image', 'png');
+      }
+      // JPEG: FF D8 FF
+      if (headerBytes[0] == 0xFF &&
+          headerBytes[1] == 0xD8 &&
+          headerBytes[2] == 0xFF) {
+        return MediaType('image', 'jpeg');
+      }
+      // GIF: 47 49 46 38
+      if (headerBytes[0] == 0x47 &&
+          headerBytes[1] == 0x49 &&
+          headerBytes[2] == 0x46 &&
+          headerBytes[3] == 0x38) {
+        return MediaType('image', 'gif');
+      }
+      // WEBP: RIFF....WEBP
+      if (headerBytes.length >= 12 &&
+          headerBytes[0] == 0x52 &&
+          headerBytes[1] == 0x49 &&
+          headerBytes[2] == 0x46 &&
+          headerBytes[3] == 0x46 &&
+          headerBytes[8] == 0x57 &&
+          headerBytes[9] == 0x45 &&
+          headerBytes[10] == 0x42 &&
+          headerBytes[11] == 0x50) {
+        return MediaType('image', 'webp');
+      }
+      // BMP: 42 4D
+      if (headerBytes[0] == 0x42 && headerBytes[1] == 0x4D) {
+        return MediaType('image', 'bmp');
+      }
+    }
+
+    final lower = path.toLowerCase();
+    if (lower.endsWith('.png')) return MediaType('image', 'png');
+    if (lower.endsWith('.webp')) return MediaType('image', 'webp');
+    if (lower.endsWith('.gif')) return MediaType('image', 'gif');
+    if (lower.endsWith('.heic')) return MediaType('image', 'heic');
+    if (lower.endsWith('.heif')) return MediaType('image', 'heif');
+    if (lower.endsWith('.bmp')) return MediaType('image', 'bmp');
+    if (lower.endsWith('.avif')) return MediaType('image', 'avif');
+    return MediaType('image', 'jpeg');
+  }
+
+  Future<http.MultipartFile> _buildImageMultipartFile(
+    String field,
+    String path,
+  ) async {
+    List<int>? header;
+    try {
+      final raf = await File(path).open();
+      try {
+        header = await raf.read(16);
+      } finally {
+        await raf.close();
+      }
+    } catch (_) {}
+
+    final mediaType = detectImageMediaType(path, header);
+    final rawName = path.split(RegExp(r'[/\\]')).last.trim();
+    final safeName = rawName.isEmpty
+        ? 'image_${DateTime.now().millisecondsSinceEpoch}.${mediaType.subtype == 'jpeg' ? 'jpg' : mediaType.subtype}'
+        : rawName;
+
+    return http.MultipartFile.fromPath(
+      field,
+      path,
+      filename: safeName,
+      contentType: mediaType,
+    );
+  }
+
   /// Crée un produit via `POST /api/produits` (multipart `produit` + `images` +
   /// `variantCombinationImages` + `variantValueImages` + `variantValueImageKeysDebug`),
   /// 100 % aligné sur `AddProduitComponent.onSubmit()` du Web XFY.
@@ -808,18 +892,18 @@ class XfyApiService {
 
     for (final path in imagePaths) {
       if (path.trim().isEmpty) continue;
-      request.files.add(await http.MultipartFile.fromPath('images', path));
+      request.files.add(await _buildImageMultipartFile('images', path));
     }
     for (final path in variantCombinationImagePaths) {
       if (path.trim().isEmpty) continue;
       request.files.add(
-        await http.MultipartFile.fromPath('variantCombinationImages', path),
+        await _buildImageMultipartFile('variantCombinationImages', path),
       );
     }
     for (final path in variantValueImagePaths) {
       if (path.trim().isEmpty) continue;
       request.files.add(
-        await http.MultipartFile.fromPath('variantValueImages', path),
+        await _buildImageMultipartFile('variantValueImages', path),
       );
     }
 
@@ -849,7 +933,7 @@ class XfyApiService {
     }
     for (final path in filePaths) {
       if (path.trim().isEmpty) continue;
-      request.files.add(await http.MultipartFile.fromPath('files', path));
+      request.files.add(await _buildImageMultipartFile('files', path));
     }
     final streamed = await request.send().timeout(const Duration(seconds: 60));
     final res = await http.Response.fromStream(streamed);
@@ -885,7 +969,7 @@ class XfyApiService {
     for (final path in productPhotoPaths) {
       if (path.trim().isEmpty) continue;
       request.files.add(
-        await http.MultipartFile.fromPath('productPhotos', path),
+        await _buildImageMultipartFile('productPhotos', path),
       );
     }
     final streamed = await request.send().timeout(const Duration(seconds: 60));
@@ -937,7 +1021,7 @@ class XfyApiService {
 
     for (final path in imagePaths) {
       if (path.trim().isEmpty) continue;
-      request.files.add(await http.MultipartFile.fromPath('images', path));
+      request.files.add(await _buildImageMultipartFile('images', path));
     }
 
     final streamed = await request.send().timeout(const Duration(seconds: 120));

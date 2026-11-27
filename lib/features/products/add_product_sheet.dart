@@ -8,6 +8,7 @@ import '../../core/utils/formatters.dart';
 import '../../data/models/product_model.dart';
 import '../../state/app_state.dart';
 import '../widgets/xfy_image.dart';
+import 'rich_description_controller.dart';
 
 // Palette exacte de `add-produit.component.scss` Web XFY
 const Color _kWebNavy = Color(0xFF1E2A78);
@@ -199,7 +200,8 @@ class _AddProductScreenState extends State<AddProductScreen> {
   final _nameCtrl = TextEditingController();
   final _slugCtrl = TextEditingController();
   final _skuCtrl = TextEditingController();
-  final _descCtrl = TextEditingController();
+  final _descCtrl = RichDescriptionController();
+  final _descFocusNode = FocusNode();
   bool _slugManuallyEdited = false;
 
   // 2. Tarification / Promotion / Inventaire / Livraison gratuite
@@ -265,6 +267,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
     _slugCtrl.dispose();
     _skuCtrl.dispose();
     _descCtrl.dispose();
+    _descFocusNode.dispose();
     _priceCtrl.dispose();
     _comparePriceCtrl.dispose();
     _stockCtrl.dispose();
@@ -320,38 +323,22 @@ class _AddProductScreenState extends State<AddProductScreen> {
     });
   }
 
-  // ---- Rich text description toolbar helpers ----
-  void _wrapDescriptionTag(String openTag, String closeTag, {String sample = 'texte'}) {
+  // ---- Éditeur WYSIWYG Description temps réel (sans balises HTML visibles) ----
+  void _runEditorAction(VoidCallback action) {
     HapticFeedback.selectionClick();
-    final sel = _descCtrl.selection;
-    final text = _descCtrl.text;
-    if (sel.isValid && sel.start >= 0 && sel.end > sel.start) {
-      final selected = text.substring(sel.start, sel.end);
-      final updated =
-          '${text.substring(0, sel.start)}$openTag$selected$closeTag${text.substring(sel.end)}';
-      _descCtrl.value = TextEditingValue(
-        text: updated,
-        selection: TextSelection.collapsed(
-          offset: sel.start + openTag.length + selected.length + closeTag.length,
-        ),
-      );
-    } else {
-      final pos = sel.isValid && sel.start >= 0 ? sel.start : text.length;
-      final inserted = '$openTag$sample$closeTag';
-      final updated = '${text.substring(0, pos)}$inserted${text.substring(pos)}';
-      _descCtrl.value = TextEditingValue(
-        text: updated,
-        selection: TextSelection(
-          baseOffset: pos + openTag.length,
-          extentOffset: pos + openTag.length + sample.length,
-        ),
-      );
+    action();
+    if (!_descFocusNode.hasFocus) {
+      _descFocusNode.requestFocus();
     }
   }
 
   Future<void> _insertDescriptionLink() async {
+    final sel = _descCtrl.selection;
+    final prefilledLabel = (sel.isValid && sel.start >= 0 && sel.end > sel.start)
+        ? _descCtrl.text.substring(sel.start, sel.end)
+        : '';
     final urlCtrl = TextEditingController();
-    final labelCtrl = TextEditingController();
+    final labelCtrl = TextEditingController(text: prefilledLabel);
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -387,18 +374,14 @@ class _AddProductScreenState extends State<AddProductScreen> {
       ),
     );
     if (ok == true && urlCtrl.text.trim().isNotEmpty) {
-      final u = urlCtrl.text.trim();
-      final l = labelCtrl.text.trim().isEmpty ? u : labelCtrl.text.trim();
-      _wrapDescriptionTag('<a href="$u">', '</a>', sample: l);
+      _descCtrl.insertLink(
+        label: labelCtrl.text.trim(),
+        url: urlCtrl.text.trim(),
+      );
+      _descFocusNode.requestFocus();
     }
     urlCtrl.dispose();
     labelCtrl.dispose();
-  }
-
-  void _stripDescriptionHtml() {
-    HapticFeedback.selectionClick();
-    final cleaned = _descCtrl.text.replaceAll(RegExp(r'<[^>]*>'), '');
-    _descCtrl.text = cleaned;
   }
 
   // ---- Categories ----
@@ -440,10 +423,16 @@ class _AddProductScreenState extends State<AddProductScreen> {
         final f = await _picker.pickImage(
           source: ImageSource.camera,
           imageQuality: 85,
+          maxWidth: 1600,
+          maxHeight: 1600,
         );
         if (f != null && mounted) setState(() => _globalFiles.add(f));
       } else {
-        final files = await _picker.pickMultiImage(imageQuality: 85);
+        final files = await _picker.pickMultiImage(
+          imageQuality: 85,
+          maxWidth: 1600,
+          maxHeight: 1600,
+        );
         if (files.isNotEmpty && mounted) setState(() => _globalFiles.addAll(files));
       }
     } catch (e) {
@@ -454,7 +443,11 @@ class _AddProductScreenState extends State<AddProductScreen> {
   // ---- Marketing Images (Upload + AI Generation) ----
   Future<void> _pickMarketingImages() async {
     try {
-      final files = await _picker.pickMultiImage(imageQuality: 88);
+      final files = await _picker.pickMultiImage(
+        imageQuality: 85,
+        maxWidth: 1600,
+        maxHeight: 1600,
+      );
       if (files.isEmpty || !mounted) return;
       setState(() => _isUploadingMarketing = true);
       final urls = await widget.state.api
@@ -855,6 +848,8 @@ class _AddProductScreenState extends State<AddProductScreen> {
       final f = await _picker.pickImage(
         source: ImageSource.gallery,
         imageQuality: 85,
+        maxWidth: 1600,
+        maxHeight: 1600,
       );
       if (f != null && mounted) {
         setState(() => combo.imageFile = f);
@@ -867,6 +862,8 @@ class _AddProductScreenState extends State<AddProductScreen> {
       final f = await _picker.pickImage(
         source: ImageSource.gallery,
         imageQuality: 85,
+        maxWidth: 1600,
+        maxHeight: 1600,
       );
       if (f != null && mounted) {
         setState(() {
@@ -1239,7 +1236,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
       'nom': _nameCtrl.text.trim(),
       'sku': _skuCtrl.text.trim(),
       'slug': _slugCtrl.text.trim(),
-      'description': _descCtrl.text.trim(),
+      'description': _descCtrl.toHtml(),
       'price': generalPrice,
       'compareAtPrice': compareAt,
       'inventory': _inventory,
@@ -1610,75 +1607,98 @@ class _AddProductScreenState extends State<AddProductScreen> {
                     ),
                     child: Column(
                       children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 4,
-                          ),
-                          decoration: const BoxDecoration(
-                            color: Color(0xFFF3F5FC),
-                            borderRadius: BorderRadius.vertical(
-                              top: Radius.circular(7),
+                        ListenableBuilder(
+                          listenable: _descCtrl,
+                          builder: (context, _) => Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 5,
                             ),
-                            border: Border(
-                              bottom: BorderSide(color: _kWebBorder),
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFF3F5FC),
+                              borderRadius: BorderRadius.vertical(
+                                top: Radius.circular(7),
+                              ),
+                              border: Border(
+                                bottom: BorderSide(color: _kWebBorder),
+                              ),
                             ),
-                          ),
-                          child: SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: Row(
-                              children: [
-                                _EditorToolBtn(
-                                  icon: Icons.format_bold_rounded,
-                                  tooltip: 'Gras',
-                                  onTap: () => _wrapDescriptionTag('<b>', '</b>'),
-                                ),
-                                _EditorToolBtn(
-                                  icon: Icons.format_italic_rounded,
-                                  tooltip: 'Italique',
-                                  onTap: () => _wrapDescriptionTag('<i>', '</i>'),
-                                ),
-                                _EditorToolBtn(
-                                  icon: Icons.format_underlined_rounded,
-                                  tooltip: 'Souligné',
-                                  onTap: () => _wrapDescriptionTag('<u>', '</u>'),
-                                ),
-                                _EditorToolBtn(
-                                  icon: Icons.format_list_bulleted_rounded,
-                                  tooltip: 'Liste à puces',
-                                  onTap: () => _wrapDescriptionTag(
-                                    '<ul><li>',
-                                    '</li></ul>',
-                                    sample: 'Point clé',
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                children: [
+                                  _EditorToolBtn(
+                                    icon: Icons.format_bold_rounded,
+                                    tooltip: 'Gras',
+                                    active: _descCtrl.activeBold,
+                                    onTap: () =>
+                                        _runEditorAction(_descCtrl.toggleBold),
                                   ),
-                                ),
-                                _EditorToolBtn(
-                                  icon: Icons.format_list_numbered_rounded,
-                                  tooltip: 'Liste numérotée',
-                                  onTap: () => _wrapDescriptionTag(
-                                    '<ol><li>',
-                                    '</li></ol>',
-                                    sample: 'Étape 1',
+                                  _EditorToolBtn(
+                                    icon: Icons.format_italic_rounded,
+                                    tooltip: 'Italique',
+                                    active: _descCtrl.activeItalic,
+                                    onTap: () =>
+                                        _runEditorAction(_descCtrl.toggleItalic),
                                   ),
-                                ),
-                                _EditorToolBtn(
-                                  icon: Icons.link_rounded,
-                                  tooltip: 'Insérer un lien',
-                                  onTap: _insertDescriptionLink,
-                                ),
-                                _EditorToolBtn(
-                                  icon: Icons.format_clear_rounded,
-                                  tooltip: 'Supprimer le formatage',
-                                  onTap: _stripDescriptionHtml,
-                                ),
-                              ],
+                                  _EditorToolBtn(
+                                    icon: Icons.format_underlined_rounded,
+                                    tooltip: 'Souligné',
+                                    active: _descCtrl.activeUnderline,
+                                    onTap: () => _runEditorAction(
+                                      _descCtrl.toggleUnderline,
+                                    ),
+                                  ),
+                                  _EditorToolBtn(
+                                    textLabel: 'AA',
+                                    tooltip: 'Majuscule / Minuscule',
+                                    active: _descCtrl.activeUppercase,
+                                    onTap: () => _runEditorAction(
+                                      _descCtrl.toggleUppercase,
+                                    ),
+                                  ),
+                                  _EditorToolBtn(
+                                    icon: Icons.format_list_bulleted_rounded,
+                                    tooltip: 'Liste à puces',
+                                    onTap: () => _runEditorAction(
+                                      _descCtrl.toggleBulletList,
+                                    ),
+                                  ),
+                                  _EditorToolBtn(
+                                    icon: Icons.format_list_numbered_rounded,
+                                    tooltip: 'Liste numérotée',
+                                    onTap: () => _runEditorAction(
+                                      _descCtrl.toggleNumberedList,
+                                    ),
+                                  ),
+                                  _EditorToolBtn(
+                                    icon: Icons.link_rounded,
+                                    tooltip: 'Insérer un lien',
+                                    onTap: _insertDescriptionLink,
+                                  ),
+                                  _EditorToolBtn(
+                                    icon: Icons.format_clear_rounded,
+                                    tooltip: 'Supprimer le formatage',
+                                    onTap: () => _runEditorAction(
+                                      _descCtrl.clearFormatting,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
                         TextFormField(
                           controller: _descCtrl,
-                          maxLines: 5,
+                          focusNode: _descFocusNode,
+                          maxLines: 6,
                           minLines: 4,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            height: 1.45,
+                            color: Color(0xFF1E293B),
+                          ),
                           decoration: const InputDecoration(
                             hintText: 'Décrivez votre produit en détail...',
                             border: InputBorder.none,
@@ -3573,22 +3593,52 @@ class _AddProductScreenState extends State<AddProductScreen> {
 
 class _EditorToolBtn extends StatelessWidget {
   const _EditorToolBtn({
-    required this.icon,
+    this.icon,
+    this.textLabel,
     required this.tooltip,
+    this.active = false,
     required this.onTap,
   });
 
-  final IconData icon;
+  final IconData? icon;
+  final String? textLabel;
   final String tooltip;
+  final bool active;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return IconButton(
-      tooltip: tooltip,
-      visualDensity: VisualDensity.compact,
-      onPressed: onTap,
-      icon: Icon(icon, size: 19, color: _kWebNavy),
+    final fg = active ? Colors.white : _kWebNavy;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 2),
+      child: Tooltip(
+        message: tooltip,
+        child: Material(
+          color: active ? _kWebNavy : Colors.transparent,
+          borderRadius: BorderRadius.circular(6),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(6),
+            onTap: onTap,
+            child: SizedBox(
+              width: 34,
+              height: 32,
+              child: Center(
+                child: textLabel != null
+                    ? Text(
+                        textLabel!,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w900,
+                          color: fg,
+                          letterSpacing: -0.3,
+                        ),
+                      )
+                    : Icon(icon, size: 19, color: fg),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

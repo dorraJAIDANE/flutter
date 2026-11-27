@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:xfy_mobile/core/l10n/app_l10n.dart';
 import 'package:xfy_mobile/core/utils/formatters.dart';
 import 'package:xfy_mobile/core/utils/xfy_stats_engine.dart';
@@ -8,6 +9,8 @@ import 'package:xfy_mobile/data/models/product_model.dart';
 import 'package:xfy_mobile/data/models/store_settings_model.dart';
 import 'package:xfy_mobile/data/models/user_model.dart';
 import 'package:xfy_mobile/data/services/order_notification_service.dart';
+import 'package:xfy_mobile/data/services/xfy_api_service.dart';
+import 'package:xfy_mobile/features/products/rich_description_controller.dart';
 import 'package:xfy_mobile/features/scanner/scan_qr_screen.dart';
 
 void main() {
@@ -142,6 +145,82 @@ void main() {
     ]);
     expect(XfyFormatters.statuses.last.key, 'retournee');
     expect(XfyFormatters.statuses.last.label, 'Retournée');
+  });
+
+  test('XfyApiService detects real image/* MIME type for iOS/Android uploads', () {
+    // PNG magic bytes (iPhone screenshots / PNG exports)
+    final pngType = XfyApiService.detectImageMediaType(
+      '/var/mobile/Containers/Data/IMG_001.PNG',
+      [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A],
+    );
+    expect(pngType.mimeType, 'image/png');
+
+    // JPEG magic bytes
+    final jpgType = XfyApiService.detectImageMediaType(
+      '/tmp/photo_no_ext',
+      [0xFF, 0xD8, 0xFF, 0xE0],
+    );
+    expect(jpgType.mimeType, 'image/jpeg');
+
+    // Extension fallback (uppercase .PNG / .HEIC / .WEBP)
+    expect(
+      XfyApiService.detectImageMediaType('image_picker_123.PNG').mimeType,
+      'image/png',
+    );
+    expect(
+      XfyApiService.detectImageMediaType('photo.WEBP').mimeType,
+      'image/webp',
+    );
+    expect(
+      XfyApiService.detectImageMediaType('photo.HEIC').mimeType,
+      'image/heic',
+    );
+  });
+
+  test('RichDescriptionController renders live WYSIWYG without raw HTML tags and exports clean HTML', () {
+    final ctrl = RichDescriptionController();
+    ctrl.text = 'promo ete';
+    ctrl.selection = const TextSelection(baseOffset: 0, extentOffset: 5);
+
+    // Bold + Underline + Uppercase on "promo" -> live text has ZERO HTML tags!
+    ctrl.toggleBold();
+    ctrl.toggleUnderline();
+    ctrl.toggleUppercase();
+
+    expect(ctrl.text, 'PROMO ete');
+    expect(ctrl.text.contains('<'), isFalse);
+    expect(ctrl.text.contains('>'), isFalse);
+    expect(
+      ctrl.toHtml(),
+      '<p><u><strong>PROMO</strong></u> ete</p>',
+    );
+
+    // Live typing in uppercase + italic mode
+    ctrl.selection = TextSelection.collapsed(offset: ctrl.text.length);
+    ctrl.activeBold = false;
+    ctrl.activeUnderline = false;
+    ctrl.activeItalic = true;
+    ctrl.activeUppercase = true;
+    ctrl.value = TextEditingValue(
+      text: '${ctrl.text} neuf',
+      selection: TextSelection.collapsed(offset: ctrl.text.length + 5),
+    );
+    expect(ctrl.text, 'PROMO ete NEUF');
+    expect(ctrl.text.contains('<'), isFalse);
+    expect(
+      ctrl.toHtml(),
+      '<p><u><strong>PROMO</strong></u> ete<em> NEUF</em></p>',
+    );
+
+    // Bullet list & link without raw tags
+    ctrl.toggleBulletList();
+    expect(ctrl.text.startsWith('• '), isTrue);
+    expect(ctrl.toHtml().startsWith('<ul><li>'), isTrue);
+
+    ctrl.insertLink(label: 'XFY', url: 'xfy.tn');
+    expect(ctrl.text.contains('<a'), isFalse);
+    expect(ctrl.toHtml().contains('href="https://xfy.tn"'), isTrue);
+    ctrl.dispose();
   });
 
   test('parseDateRobust handles DD/MM/YYYY, YYYY-MM-DD, space-time, and arrays', () {

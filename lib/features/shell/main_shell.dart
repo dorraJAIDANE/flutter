@@ -175,11 +175,12 @@ class _MainShellState extends State<MainShell> {
                   ),
                 ),
               // Bulle flottante Assistant IA — Design 100 % identique au Web (`.chatbot-toggle`)
+              // Onglets 0 (Commandes) et 1 (Produits) possèdent un FAB en bas à droite -> remonte au-dessus sans chevaucher
               AnimatedPositionedDirectional(
                 duration: const Duration(milliseconds: 220),
                 curve: Curves.easeOutCubic,
                 end: 16,
-                bottom: (activeIndex == 1 || activeIndex == 3) ? 84 : 18,
+                bottom: (activeIndex == 0 || activeIndex == 1) ? 90 : 18,
                 child: _WebChatbotToggleBubble(
                   onTap: () {
                     HapticFeedback.mediumImpact();
