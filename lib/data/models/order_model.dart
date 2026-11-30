@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:material_ui/material_ui.dart' show Color;
 import '../../core/utils/formatters.dart';
 
 class OrderLineItem {
@@ -53,6 +54,12 @@ class OrderModel {
     this.monthYear,
     this.paymentMethod,
     this.paymentStatus,
+    this.color,
+    this.oldBordereau,
+    this.exchangePrice,
+    this.exchangeComment,
+    this.clientRating,
+    this.duplicateCountToday,
     this.isNewClient,
     this.clientTotalOrders,
     this.clientDeliveredOrders,
@@ -100,6 +107,12 @@ class OrderModel {
   final String? monthYear;
   final String? paymentMethod;
   final String? paymentStatus;
+  final String? color;
+  final String? oldBordereau;
+  final double? exchangePrice;
+  final String? exchangeComment;
+  final int? clientRating;
+  final int? duplicateCountToday;
   final bool? isNewClient;
   final int? clientTotalOrders;
   final int? clientDeliveredOrders;
@@ -388,6 +401,56 @@ class OrderModel {
         monthYear: monthYear,
       );
 
+  /// Date planifiée (priorité à `dayMonth`/`monthYear` utilisés par "Déplacer", puis `creationDate`).
+  DateTime? get scheduledDayDate {
+    final byDayMonth = XfyFormatters.parseOrderDate(
+      dayMonth: dayMonth,
+      monthYear: monthYear,
+    );
+    return byDayMonth ?? creationDate;
+  }
+
+  /// Couleur de ligne / badge (comme la palette Google Sheets du Web).
+  Color? get parsedColor {
+    final raw = (color ?? '').trim().toLowerCase();
+    if (raw.isEmpty ||
+        raw == '#ffffff' ||
+        raw == '#fff' ||
+        raw == 'white' ||
+        raw == 'transparent' ||
+        raw == 'null') {
+      return null;
+    }
+    final hex = raw.replaceFirst('#', '');
+    if (hex.length == 6) {
+      final v = int.tryParse('FF$hex', radix: 16);
+      if (v != null) return Color(v);
+    } else if (hex.length == 8) {
+      final v = int.tryParse(hex, radix: 16);
+      if (v != null) return Color(v);
+    }
+    return null;
+  }
+
+  /// Message d'alerte fiabilité client identique à `getClientAlertMessage()` du Web.
+  String? get clientAlertMessage {
+    final retours = clientReturnedOrders ?? 0;
+    final annulations = clientCancelledOrders ?? 0;
+    if (isNewClient == true) {
+      return '1ère commande détectée. Aucun incident enregistré.';
+    }
+    if (retours > 0 || annulations > 0) {
+      final parts = <String>[];
+      if (retours > 0) parts.add('$retours retour(s)');
+      if (annulations > 0) parts.add('$annulations annulée(s)');
+      return 'Historique client : ${parts.join(', ')}.';
+    }
+    if ((clientTotalOrders ?? 0) > 1 || (clientDeliveredOrders ?? 0) > 0) {
+      return 'Excellent client : 0 retour et 0 annulation.';
+    }
+    return null;
+  }
+
   bool get hasBordereau =>
       numeroBordereau != null &&
       numeroBordereau!.trim().isNotEmpty &&
@@ -413,6 +476,12 @@ class OrderModel {
     String? deliveryCompany,
     String? envoyerAIntigo,
     String? dateLivraison,
+    String? dayMonth,
+    String? monthYear,
+    String? color,
+    String? oldBordereau,
+    double? exchangePrice,
+    String? exchangeComment,
     bool? exchange,
   }) {
     final updatedRaw = Map<String, dynamic>.from(rawJson);
@@ -435,6 +504,12 @@ class OrderModel {
     if (deliveryCompany != null) updatedRaw['deliveryCompany'] = deliveryCompany;
     if (envoyerAIntigo != null) updatedRaw['envoyerAIntigo'] = envoyerAIntigo;
     if (dateLivraison != null) updatedRaw['dateLivraison'] = dateLivraison;
+    if (dayMonth != null) updatedRaw['dayMonth'] = dayMonth;
+    if (monthYear != null) updatedRaw['monthYear'] = monthYear;
+    if (color != null) updatedRaw['color'] = color;
+    if (oldBordereau != null) updatedRaw['oldBordereau'] = oldBordereau;
+    if (exchangePrice != null) updatedRaw['exchangePrice'] = exchangePrice;
+    if (exchangeComment != null) updatedRaw['exchangeComment'] = exchangeComment;
     if (exchange != null) updatedRaw['exchange'] = exchange;
 
     return OrderModel(
@@ -470,10 +545,16 @@ class OrderModel {
       dateLivraison: dateLivraison ?? this.dateLivraison,
       dateRetour: dateRetour,
       datePremierRetour: datePremierRetour,
-      dayMonth: dayMonth,
-      monthYear: monthYear,
+      dayMonth: dayMonth ?? this.dayMonth,
+      monthYear: monthYear ?? this.monthYear,
       paymentMethod: paymentMethod,
       paymentStatus: paymentStatus,
+      color: color ?? this.color,
+      oldBordereau: oldBordereau ?? this.oldBordereau,
+      exchangePrice: exchangePrice ?? this.exchangePrice,
+      exchangeComment: exchangeComment ?? this.exchangeComment,
+      clientRating: clientRating,
+      duplicateCountToday: duplicateCountToday,
       isNewClient: isNewClient,
       clientTotalOrders: clientTotalOrders,
       clientDeliveredOrders: clientDeliveredOrders,
@@ -543,6 +624,12 @@ class OrderModel {
     if (numeroBordereau != null) payload['numeroBordereau'] = numeroBordereau;
     if (statutIntigo != null) payload['statutIntigo'] = statutIntigo;
     if (deliveryCompany != null) payload['deliveryCompany'] = deliveryCompany;
+    if (dayMonth != null) payload['dayMonth'] = dayMonth;
+    if (monthYear != null) payload['monthYear'] = monthYear;
+    if (color != null) payload['color'] = color;
+    if (oldBordereau != null) payload['oldBordereau'] = oldBordereau;
+    if (exchangePrice != null) payload['exchangePrice'] = exchangePrice;
+    if (exchangeComment != null) payload['exchangeComment'] = exchangeComment;
 
     final targetStatus = XfyFormatters.normalizeStatus(newStatus ?? status);
     payload['status'] = targetStatus;
@@ -669,6 +756,16 @@ class OrderModel {
       monthYear: json['monthYear']?.toString(),
       paymentMethod: json['paymentMethod']?.toString(),
       paymentStatus: json['paymentStatus']?.toString(),
+      color: json['color']?.toString(),
+      oldBordereau:
+          (json['oldBordereau'] ?? json['old_bordereau'])?.toString(),
+      exchangePrice: parseNullableDouble(
+        json['exchangePrice'] ?? json['exchange_price'],
+      ),
+      exchangeComment:
+          (json['exchangeComment'] ?? json['exchange_comment'])?.toString(),
+      clientRating: parseNullableInt(json['clientRating']),
+      duplicateCountToday: parseNullableInt(json['duplicateCountToday']),
       isNewClient: json['isNewClient'] is bool ? json['isNewClient'] as bool : null,
       clientTotalOrders: parseNullableInt(json['clientTotalOrders']),
       clientDeliveredOrders: parseNullableInt(json['clientDeliveredOrders']),

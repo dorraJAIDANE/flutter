@@ -953,6 +953,320 @@ class AppState extends ChangeNotifier {
     return created;
   }
 
+  /// Création complète d'une commande multi-produits (100 % alignée sur le tiroir Web `addOrder()`).
+  Future<OrderModel> createFullOrder({
+    required String clientName,
+    required String phone,
+    String? phone2,
+    required List<({String name, int quantity, double unitPrice})> items,
+    required double total,
+    double? fraisLivraison,
+    bool manualTotal = false,
+    required String gouvernorat,
+    required String ville,
+    String? zone,
+    String? adresse,
+    String? commentaire,
+    bool exchange = false,
+    DateTime? targetDate,
+  }) async {
+    final storeId = selectedStore?.id;
+    if (storeId == null) {
+      throw ApiException('Aucune boutique sélectionnée.');
+    }
+
+    final dt = targetDate ?? DateTime.now();
+    String pad2(int n) => n.toString().padLeft(2, '0');
+    String pad3(int n) => n.toString().padLeft(3, '0');
+    final localIso =
+        '${dt.year}-${pad2(dt.month)}-${pad2(dt.day)}T${pad2(dt.hour)}:${pad2(dt.minute)}:${pad2(dt.second)}.${pad3(dt.millisecond)}';
+
+    final payload = <String, dynamic>{
+      'nom': clientName.trim(),
+      'phoneNumber': phone.trim(),
+      if (phone2 != null && phone2.trim().isNotEmpty) 'phone2': phone2.trim(),
+      'produit': items.map((e) => e.name.trim()).join('; '),
+      'quantite': items.map((e) => e.quantity.toString()).join('; '),
+      'prix': items.map((e) => e.unitPrice.toStringAsFixed(2)).join('; '),
+      'total': total,
+      'manualTotal': manualTotal,
+      'fraisLivraison': ?fraisLivraison,
+      'gouvernorat': gouvernorat.trim(),
+      'ville': ville.trim(),
+      if (zone != null && zone.trim().isNotEmpty) 'zone': zone.trim(),
+      'adresse': (adresse ?? '').trim(),
+      'commentaire': (commentaire ?? '').trim(),
+      'exchange': exchange,
+      'status': 'en_cours',
+      'envoyerAIntigo': 'false',
+      'color': '#FFFFFF',
+      'timestamp': localIso,
+      'dayMonth': XfyFormatters.currentDayMonth(dt),
+      'monthYear': XfyFormatters.currentFrenchMonthYear(dt),
+    };
+
+    final created = await api.addOrder(storeId, payload);
+    _orderWatcher.seedKnownOrders([created]);
+    await _nativeMonitor.syncLastSeenOrderId(created.id);
+    orders = [created, ...orders];
+    recentOrders = [created, ...recentOrders.take(9)];
+    _recomputePendingCount();
+    ordersVersion++;
+    notifyListeners();
+    refreshDashboard();
+    return created;
+  }
+
+  /// Déplace une ou plusieurs commandes vers une nouvelle date (exact Web `moveSelectedOrdersToDate()`).
+  Future<int> moveOrdersToDate(
+    List<OrderModel> targets,
+    DateTime targetDate,
+  ) async {
+    if (targets.isEmpty) return 0;
+    final dm = XfyFormatters.currentDayMonth(targetDate);
+    final my = XfyFormatters.currentFrenchMonthYear(targetDate);
+    int moved = 0;
+    for (final order in targets) {
+      final edited = order.copyWith(dayMonth: dm, monthYear: my);
+      final saved = await api.updateOrderFields(edited);
+      _replaceOrderInLists(saved.copyWith(dayMonth: dm, monthYear: my));
+      moved++;
+    }
+    notifyListeners();
+    refreshDashboard();
+    return moved;
+  }
+
+  /// Applique une couleur de la palette Web à une ou plusieurs commandes (`selectColor()`).
+  Future<int> applyColorToOrders(
+    List<OrderModel> targets,
+    String hexColor,
+  ) async {
+    if (targets.isEmpty) return 0;
+    int updatedCount = 0;
+    for (final order in targets) {
+      final edited = order.copyWith(color: hexColor);
+      final saved = await api.updateOrderFields(edited);
+      _replaceOrderInLists(saved.copyWith(color: hexColor));
+      updatedCount++;
+    }
+    notifyListeners();
+    return updatedCount;
+  }
+
+  /// Change le statut XFY de plusieurs commandes en masse.
+  Future<int> bulkUpdateOrdersStatus(
+    List<OrderModel> targets,
+    String newStatus,
+  ) async {
+    int count = 0;
+    for (final order in targets) {
+      if (order.normalizedStatus == 'retournee') continue;
+      final saved = await api.updateOrder(order, newStatus: newStatus);
+      _replaceOrderInLists(saved);
+      count++;
+    }
+    notifyListeners();
+    refreshDashboard();
+    return count;
+  }
+
+  /// Supprime plusieurs commandes sélectionnées en masse.
+  Future<int> bulkDeleteOrders(List<OrderModel> targets) async {
+    int count = 0;
+    for (final order in targets) {
+      await api.deleteOrder(order.id);
+      orders.removeWhere((o) => o.id == order.id);
+      recentOrders.removeWhere((o) => o.id == order.id);
+      count++;
+    }
+    _recomputePendingCount();
+    ordersVersion++;
+    notifyListeners();
+    refreshDashboard();
+    return count;
+  }
+
+  /// Crée une nouvelle commande d'échange dupliquée (exact Web `Marquer Échange`).
+  Future<OrderModel> duplicateOrderAsExchange(OrderModel order) async {
+    final created = await api.duplicateExchangeOrder(order.id);
+    orders = [created, ...orders];
+    recentOrders = [created, ...recentOrders.take(9)];
+    _recomputePendingCount();
+    ordersVersion++;
+    notifyListeners();
+    return created;
+  }
+
+  /// Active le flag `exchange` sur les commandes sélectionnées (`POST /commande/activate-exchange`).
+  Future<int> activateExchangeOnOrders(List<OrderModel> targets) async {
+    if (targets.isEmpty) return 0;
+    final ids = targets.map((o) => o.id).toList();
+    await api.activateExchangeForOrders(ids);
+    for (final order in targets) {
+      _replaceOrderInLists(order.copyWith(exchange: true));
+    }
+    notifyListeners();
+    return ids.length;
+  }
+
+  /// Configure les détails d'échange d'une commande (`POST /commande/{id}/exchange`).
+  Future<OrderModel> configureOrderExchange(
+    OrderModel order, {
+    String? oldBordereau,
+    double? exchangePrice,
+    String? exchangeComment,
+  }) async {
+    await api.configureExchange(
+      order.id,
+      oldBordereau: oldBordereau,
+      exchangePrice: exchangePrice,
+      exchangeComment: exchangeComment,
+    );
+    final updated = order.copyWith(
+      exchange: true,
+      oldBordereau: oldBordereau,
+      exchangePrice: exchangePrice,
+      exchangeComment: exchangeComment,
+    );
+    _replaceOrderInLists(updated);
+    notifyListeners();
+    return updated;
+  }
+
+  /// Désactive le statut d'échange sur une commande (`PATCH /commande/{id}/deactivate-exchange`).
+  Future<OrderModel> deactivateOrderExchange(OrderModel order) async {
+    await api.deactivateExchange(order.id);
+    final updated = order.copyWith(exchange: false);
+    _replaceOrderInLists(updated);
+    notifyListeners();
+    return updated;
+  }
+
+  /// Envoi groupé multi-commandes vers la société de livraison choisie (exact Web `sendSelectedOrders()`).
+  Future<({
+    int succeeded,
+    int failed,
+    List<({int orderId, bool success, String? tracking, String? error})> items,
+  })> sendOrdersBatchToCarrier({
+    required List<OrderModel> targets,
+    required String carrier,
+  }) async {
+    if (targets.isEmpty) {
+      return (succeeded: 0, failed: 0, items: const <({
+        int orderId,
+        bool success,
+        String? tracking,
+        String? error,
+      })>[]);
+    }
+
+    final rawResults = await api.sendOrdersBatchToCarrier(
+      orderIds: targets.map((o) => o.id).toList(),
+      carrier: carrier,
+    );
+
+    final byId = {for (final o in targets) o.id: o};
+    final items = <({
+      int orderId,
+      bool success,
+      String? tracking,
+      String? error,
+    })>[];
+    int succeeded = 0;
+    int failed = 0;
+
+    for (final r in rawResults) {
+      final id = (r['orderId'] is num)
+          ? (r['orderId'] as num).toInt()
+          : int.tryParse((r['orderId'] ?? '').toString()) ?? 0;
+      final ok = r['success'] != false;
+      final tracking = (r['tracking'] ??
+              r['barCode'] ??
+              r['nid'] ??
+              r['code'] ??
+              '')
+          .toString()
+          .trim();
+      final carrierStatus = (r['status'] ??
+              r['status_message'] ??
+              'En attente')
+          .toString()
+          .trim();
+      final err = (r['error'] ?? r['message'])?.toString().trim();
+
+      if (ok) {
+        succeeded++;
+        final orig = byId[id];
+        if (orig != null) {
+          _replaceOrderInLists(
+            orig.copyWith(
+              status: 'confirmee',
+              numeroBordereau:
+                  tracking.isNotEmpty ? tracking : orig.numeroBordereau,
+              statutIntigo: carrierStatus.isNotEmpty
+                  ? carrierStatus
+                  : orig.statutIntigo,
+              deliveryCompany: carrier,
+              envoyerAIntigo: 'true',
+            ),
+          );
+        }
+      } else {
+        failed++;
+      }
+      items.add((
+        orderId: id,
+        success: ok,
+        tracking: tracking.isEmpty ? null : tracking,
+        error: ok ? null : (err?.isNotEmpty == true ? err : 'Erreur envoi'),
+      ));
+    }
+
+    notifyListeners();
+    refreshDashboard();
+    // Rafraîchissement silencieux pour synchroniser tous les champs générés côté serveur (lien Navex, etc.)
+    unawaited(refreshOrders(silent: true));
+    return (succeeded: succeeded, failed: failed, items: items);
+  }
+
+  /// Annule une commande (y compris chez la société de livraison Navex/First/X-Delivery/Cosmos si bordereau).
+  Future<OrderModel> cancelOrderWithCarrier(OrderModel order) async {
+    String? carrier = order.deliveryCompany?.trim();
+    if (order.hasBordereau && (carrier == null || carrier.isEmpty)) {
+      carrier = await api.getOrderDeliveryCompany(order.id);
+    }
+
+    final key = (carrier ?? '').toLowerCase().trim();
+    if (order.hasBordereau &&
+        (key.contains('navex') ||
+            key.contains('first') ||
+            key.contains('xdelivery') ||
+            key.contains('x-delivery') ||
+            key.contains('cosmos'))) {
+      final res = await api.cancelOrderAtCarrier(
+        orderId: order.id,
+        carrier: carrier!,
+      );
+      if (res['success'] == false) {
+        throw ApiException(
+          (res['error'] ?? res['message'] ?? 'Échec annulation transporteur')
+              .toString(),
+        );
+      }
+      final updated = order.copyWith(
+        status: 'annulee',
+        statutIntigo: 'Supprimé',
+      );
+      _replaceOrderInLists(updated);
+      notifyListeners();
+      refreshDashboard();
+      return updated;
+    }
+
+    return updateOrderStatus(order, 'annulee');
+  }
+
   Future<void> deleteOrder(OrderModel order) async {
     await api.deleteOrder(order.id);
     orders.removeWhere((o) => o.id == order.id);

@@ -6,6 +6,7 @@ import '../../data/models/order_model.dart';
 import '../../state/app_state.dart';
 import '../widgets/status_badge.dart';
 import '../widgets/xfy_image.dart';
+import 'order_web_tools.dart';
 import 'send_to_delivery_sheet.dart';
 
 class OrderDetailSheet extends StatefulWidget {
@@ -100,22 +101,99 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
     }
   }
 
+  void _syncOrderFromState() {
+    for (final o in widget.state.orders) {
+      if (o.id == _order.id) {
+        if (mounted) {
+          setState(() {
+            _order = o;
+            _commentCtrl.text = _order.commentaire ?? '';
+          });
+        }
+        return;
+      }
+    }
+  }
+
   Future<void> _updateStatus(String newStatus) async {
     if (_isSaving || newStatus == _order.normalizedStatus) return;
     HapticFeedback.selectionClick();
+
+    // Exact Web confirmation lors du passage à Encaissée (compte comme livrée dans les stats)
+    if (newStatus == 'encaissee') {
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Confirmer l\'encaissement ?'),
+          content: Text(
+            'Passer la commande #${_order.id} en "Encaissée" ? Elle sera comptabilisée comme livrée dans vos statistiques.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Annuler'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFF059669),
+              ),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Confirmer'),
+            ),
+          ],
+        ),
+      );
+      if (confirm != true || !mounted) return;
+    }
+
+    // Exact Web confirmation & annulation transporteur (Navex, First, X-Delivery, Cosmos) si bordereau existant
+    bool cancelAtCarrier = false;
+    if (newStatus == 'annulee' && _order.hasBordereau) {
+      final carrierName = _order.formattedCarrierName ?? 'la société de livraison';
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Annuler la commande & le colis ?'),
+          content: Text(
+            'Cette commande a un bordereau (${_order.numeroBordereau}). L\'annulation va également annuler le colis auprès de $carrierName si supporté.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Retour'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: XfyColors.rose),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Confirmer l\'annulation'),
+            ),
+          ],
+        ),
+      );
+      if (confirm != true || !mounted) return;
+      cancelAtCarrier = true;
+    }
+
     setState(() => _isSaving = true);
     try {
-      final updated = await widget.state.updateOrderStatus(
-        _order,
-        newStatus,
-        newComment: _commentCtrl.text.trim(),
-      );
+      final OrderModel updated;
+      if (cancelAtCarrier) {
+        updated = await widget.state.cancelOrderWithCarrier(_order);
+      } else {
+        updated = await widget.state.updateOrderStatus(
+          _order,
+          newStatus,
+          newComment: _commentCtrl.text.trim(),
+        );
+      }
       if (!mounted) return;
       setState(() => _order = updated);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Statut mis à jour : ${XfyFormatters.statusMeta(newStatus).label}',
+            cancelAtCarrier
+                ? 'Commande #${_order.id} annulée (transporteur notifié)'
+                : 'Statut mis à jour : ${XfyFormatters.statusMeta(newStatus).label}',
           ),
         ),
       );
@@ -257,14 +335,36 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            'Commande #${_order.reference?.isNotEmpty == true ? _order.reference : _order.id}',
-                            style: const TextStyle(
-                              fontSize: 18.5,
-                              fontWeight: FontWeight.w800,
-                              color: XfyColors.ink,
-                              letterSpacing: -0.3,
-                            ),
+                          Row(
+                            children: [
+                              if (_order.parsedColor != null) ...[
+                                Container(
+                                  width: 12,
+                                  height: 12,
+                                  margin: const EdgeInsets.only(right: 7),
+                                  decoration: BoxDecoration(
+                                    color: _order.parsedColor,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: Colors.black.withValues(alpha: 0.18),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                              Flexible(
+                                child: Text(
+                                  'Commande #${_order.reference?.isNotEmpty == true ? _order.reference : _order.id}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 18.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: XfyColors.ink,
+                                    letterSpacing: -0.3,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                           const SizedBox(height: 2),
                           Text(
@@ -596,10 +696,10 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
                                   ),
                                   onPressed: _order.phoneNumber.isEmpty
                                       ? null
-                                      : () => XfyFormatters.launchWhatsApp(
-                                            _order.phoneNumber,
-                                            message:
-                                                'Bonjour ${_order.nom}, nous vous contactons au sujet de votre commande #${_order.id}.',
+                                      : () => showQuickMessagesSheet(
+                                            context,
+                                            widget.state,
+                                            _order,
                                           ),
                                   icon: const Icon(Icons.chat_rounded, size: 18),
                                   label: const Text('WhatsApp'),
@@ -607,11 +707,141 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
                               ),
                             ],
                           ),
+                          if (_order.clientAlertMessage != null) ...[
+                            const SizedBox(height: 10),
+                            Builder(
+                              builder: (_) {
+                                final risky = (_order.clientReturnedOrders ?? 0) >
+                                        0 ||
+                                    (_order.clientCancelledOrders ?? 0) > 0;
+                                return Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 8,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: risky
+                                        ? XfyColors.roseSoft
+                                        : XfyColors.emeraldSoft,
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: (risky
+                                              ? XfyColors.rose
+                                              : XfyColors.emerald)
+                                          .withValues(alpha: 0.35),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        risky
+                                            ? Icons.warning_amber_rounded
+                                            : Icons.verified_user_outlined,
+                                        size: 16,
+                                        color: risky
+                                            ? XfyColors.rose
+                                            : XfyColors.emerald,
+                                      ),
+                                      const SizedBox(width: 7),
+                                      Expanded(
+                                        child: Text(
+                                          _order.clientAlertMessage!,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: risky
+                                                ? XfyColors.rose
+                                                : const Color(0xFF065F46),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                          ],
                         ],
                       ),
                     ),
 
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 12),
+
+                    // 3b. Outils Web Commande (Déplacer, Échange, Couleur, Bordereau, Pickup First)
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        _DetailToolChip(
+                          icon: Icons.event_repeat_rounded,
+                          label: 'Déplacer',
+                          color: XfyColors.primaryVibrant,
+                          onTap: () async {
+                            final moved = await showMoveOrdersDateSheet(
+                              context,
+                              widget.state,
+                              [_order],
+                            );
+                            if (moved != null) _syncOrderFromState();
+                          },
+                        ),
+                        _DetailToolChip(
+                          icon: Icons.swap_horiz_rounded,
+                          label: _order.exchange ? 'Échange ✓' : 'Échange',
+                          color: const Color(0xFFD97706),
+                          onTap: () async {
+                            final changed = await showExchangeActionsSheet(
+                              context,
+                              widget.state,
+                              [_order],
+                            );
+                            if (changed) _syncOrderFromState();
+                          },
+                        ),
+                        _DetailToolChip(
+                          icon: Icons.palette_outlined,
+                          label: 'Couleur',
+                          color: const Color(0xFF7C3AED),
+                          swatchColor: _order.parsedColor,
+                          onTap: () async {
+                            final changed = await showColorPaletteSheet(
+                              context,
+                              widget.state,
+                              [_order],
+                            );
+                            if (changed) _syncOrderFromState();
+                          },
+                        ),
+                        if (_order.hasBordereau)
+                          _DetailToolChip(
+                            icon: Icons.picture_as_pdf_outlined,
+                            label: 'Bordereau',
+                            color: const Color(0xFF0284C7),
+                            onTap: () => OrderWebTools.downloadAndShareBordereaux(
+                              context,
+                              widget.state,
+                              [_order],
+                            ),
+                          ),
+                        if (_order.hasBordereau &&
+                            (_order.deliveryCompany ?? '')
+                                .toLowerCase()
+                                .contains('first'))
+                          _DetailToolChip(
+                            icon: Icons.local_shipping_outlined,
+                            label: 'Pickup First',
+                            color: const Color(0xFF059669),
+                            onTap: () => OrderWebTools.createAndPrintFirstPickup(
+                              context,
+                              widget.state,
+                              [_order],
+                            ),
+                          ),
+                      ],
+                    ),
+
+                    const SizedBox(height: 14),
 
                     // 4. Expédier à la société de livraison (avec détection champs manquants)
                     if (_order.canDispatchToCarrier) ...[
@@ -741,6 +971,25 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
                           const _DetailRow(
                             label: 'Type colis',
                             value: 'Échange',
+                          ),
+                        if (_order.oldBordereau != null &&
+                            _order.oldBordereau!.trim().isNotEmpty)
+                          _DetailRow(
+                            label: 'Ancien bordereau',
+                            value: _order.oldBordereau!,
+                            copyable: true,
+                          ),
+                        if (_order.exchangePrice != null)
+                          _DetailRow(
+                            label: 'Prix échange',
+                            value:
+                                XfyFormatters.formatTnd(_order.exchangePrice),
+                          ),
+                        if (_order.exchangeComment != null &&
+                            _order.exchangeComment!.trim().isNotEmpty)
+                          _DetailRow(
+                            label: 'Note échange',
+                            value: _order.exchangeComment!,
                           ),
                         if (_order.hasBordereau)
                           _DetailRow(
@@ -1024,6 +1273,69 @@ class _DetailSection extends StatelessWidget {
           const SizedBox(height: 6),
           ...children,
         ],
+      ),
+    );
+  }
+}
+
+class _DetailToolChip extends StatelessWidget {
+  const _DetailToolChip({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.onTap,
+    this.swatchColor,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+  final Color? swatchColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(11),
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.09),
+          borderRadius: BorderRadius.circular(11),
+          border: Border.all(color: color.withValues(alpha: 0.25)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (swatchColor != null) ...[
+              Container(
+                width: 11,
+                height: 11,
+                decoration: BoxDecoration(
+                  color: swatchColor,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.black26),
+                ),
+              ),
+              const SizedBox(width: 6),
+            ] else ...[
+              Icon(icon, size: 15, color: color),
+              const SizedBox(width: 5),
+            ],
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                color: color,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

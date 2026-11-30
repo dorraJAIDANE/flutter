@@ -10,6 +10,7 @@ import 'package:xfy_mobile/data/models/store_settings_model.dart';
 import 'package:xfy_mobile/data/models/user_model.dart';
 import 'package:xfy_mobile/data/services/order_notification_service.dart';
 import 'package:xfy_mobile/data/services/xfy_api_service.dart';
+import 'package:xfy_mobile/features/orders/order_web_tools.dart';
 import 'package:xfy_mobile/features/products/rich_description_controller.dart';
 import 'package:xfy_mobile/features/scanner/scan_qr_screen.dart';
 
@@ -529,5 +530,97 @@ void main() {
     expect(shipped.canDispatchToCarrier, isFalse);
     expect(shipped.formattedCarrierName, 'First Delivery');
     expect(shipped.carrierStatusLabel, 'En cours de livraison');
+  });
+
+  test('OrderWebTools summarizes products and exports UTF-8 semicolon CSV', () {
+    final orders = [
+      OrderModel.fromJson({
+        'id': 1,
+        'nom': 'Amine',
+        'phoneNumber': '92111222',
+        'status': 'confirmee',
+        'produit': 'Montre Pro; Bracelet Cuir',
+        'quantite': '2; 1',
+        'prix': '50; 20',
+        'total': 127,
+        'gouvernorat': 'Tunis',
+        'ville': 'Ariana',
+        'commentaire': 'Livraison "urgente"\naprès 14h',
+      }),
+      OrderModel.fromJson({
+        'id': 2,
+        'nom': 'Sarra',
+        'phoneNumber': '92333444',
+        'status': 'en_cours',
+        'produit': 'Bracelet Cuir',
+        'quantite': '3',
+        'prix': '20',
+        'total': 67,
+      }),
+    ];
+
+    final summary = OrderWebTools.computeProductSummary(orders);
+    expect(summary.length, 2);
+    expect(summary.first.name, 'Bracelet Cuir');
+    expect(summary.first.quantity, 4);
+    expect(summary.last.name, 'Montre Pro');
+    expect(summary.last.quantity, 2);
+
+    final csv = OrderWebTools.buildCsvContent(orders);
+    expect(csv.startsWith('\uFEFFID;Référence;'), isTrue);
+    expect(csv.contains('"Livraison ""urgente"" après 14h"'), isTrue);
+    expect(csv.contains('"Amine"'), isTrue);
+  });
+
+  test('OrderModel supports Web colors, moved scheduledDayDate, client alerts & bordereau URLs', () {
+    final movedOrder = OrderModel.fromJson({
+      'id': 301,
+      'nom': 'Nadia',
+      'phoneNumber': '55112233',
+      'status': 'en_cours',
+      'timestamp': '2026-11-20T09:00:00',
+      'dayMonth': '05-12',
+      'monthYear': 'décembre 2026',
+      'color': '#ff9900',
+      'clientReturnedOrders': 2,
+      'clientCancelledOrders': 1,
+      'numeroBordereau': 'FD-9988',
+      'deliveryCompany': 'first',
+      'exchange': true,
+      'oldBordereau': 'FD-1111',
+    });
+
+    expect(movedOrder.scheduledDayDate?.year, 2026);
+    expect(movedOrder.scheduledDayDate?.month, 12);
+    expect(movedOrder.scheduledDayDate?.day, 5);
+    expect(movedOrder.parsedColor, const Color(0xFFFF9900));
+    expect(
+      movedOrder.copyWith(color: '#ffffff').parsedColor,
+      isNull,
+    );
+    expect(movedOrder.clientAlertMessage, contains('2 retour(s)'));
+    expect(movedOrder.clientAlertMessage, contains('1 annulée(s)'));
+    expect(
+      XfyApiService.singleBordereauUrl(movedOrder),
+      'https://xfy.tn/api/commande/first/bordereau/301',
+    );
+    expect(
+      XfyApiService.singleBordereauUrl(
+        movedOrder.copyWith(deliveryCompany: 'intigo', numeroBordereau: 'NID77'),
+      ),
+      'https://xfy.tn/api/commande/NID77',
+    );
+    expect(
+      XfyApiService.singleBordereauUrl(
+        movedOrder.copyWith(deliveryCompany: 'jax', numeroBordereau: 'JX12'),
+      ),
+      'https://xfy.tn/api/commande/jax/bordereau/301',
+    );
+    expect(
+      XfyApiService.singleBordereauUrl(
+        movedOrder.copyWith(deliveryCompany: 'navex', numeroBordereau: 'NV99'),
+      ),
+      'https://xfy.tn/api/commande/navex/bordereau/NV99',
+    );
   });
 }

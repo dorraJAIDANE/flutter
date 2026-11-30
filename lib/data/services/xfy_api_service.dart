@@ -603,6 +603,352 @@ class XfyApiService {
     return {'success': true};
   }
 
+  /// Envoi groupé (multi-commandes) à une société de livraison — 100 % aligné sur Web `sendSelectedOrders*()`.
+  Future<List<Map<String, dynamic>>> sendOrdersBatchToCarrier({
+    required List<int> orderIds,
+    required String carrier,
+  }) async {
+    if (orderIds.isEmpty) return const [];
+    final key = carrier.toLowerCase().trim();
+
+    String? batchEndpoint;
+    if (key.contains('intigo')) {
+      batchEndpoint = '/commande/send-to-intigo/batch';
+    } else if (key.contains('navex')) {
+      batchEndpoint = '/commande/send-to-navex/batch';
+    } else if (key.contains('first')) {
+      batchEndpoint = '/commande/send-to-first/batch';
+    } else if (key.contains('xdelivery') || key.contains('x-delivery')) {
+      batchEndpoint = '/commande/send-to-xdelivery/batch';
+    } else if (key.contains('cosmos')) {
+      batchEndpoint = '/commande/send-to-cosmos/batch';
+    }
+
+    if (batchEndpoint != null) {
+      final data = await _post(batchEndpoint, {'orderIds': orderIds});
+      if (data is List) {
+        return data
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      }
+      if (data is Map) {
+        final rawList = data['results'] ?? data['orders'] ?? data['data'];
+        if (rawList is List) {
+          return rawList
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+        }
+        final ok = data['success'] != false;
+        return orderIds
+            .map((id) => {
+                  'orderId': id,
+                  'success': ok,
+                  if (data['error'] != null) 'error': data['error'].toString(),
+                  if (data['message'] != null)
+                    'message': data['message'].toString(),
+                })
+            .toList();
+      }
+      return orderIds.map((id) => {'orderId': id, 'success': true}).toList();
+    }
+
+    // Transporteurs sans endpoint /batch (JAX, Colissimo, QwikPak) : envoi séquentiel propre comme le Web
+    final results = <Map<String, dynamic>>[];
+    for (final id in orderIds) {
+      try {
+        final res = await sendOrderToCarrier(orderId: id, carrier: carrier);
+        results.add({
+          'orderId': id,
+          'success': res['success'] != false,
+          ...res,
+        });
+      } catch (e) {
+        results.add({
+          'orderId': id,
+          'success': false,
+          'error': e.toString(),
+        });
+      }
+    }
+    return results;
+  }
+
+  /// Annule un colis chez la société de livraison (`navex`, `first`, `x-delivery`, `cosmos`).
+  Future<Map<String, dynamic>> cancelOrderAtCarrier({
+    required int orderId,
+    required String carrier,
+  }) async {
+    final key = carrier.toLowerCase().trim();
+    String endpoint;
+    if (key.contains('navex')) {
+      endpoint = '/commande/navex-cancel/$orderId';
+    } else if (key.contains('first')) {
+      endpoint = '/commande/first-cancel/$orderId';
+    } else if (key.contains('xdelivery') || key.contains('x-delivery')) {
+      endpoint = '/commande/xdelivery-cancel/$orderId';
+    } else if (key.contains('cosmos')) {
+      endpoint = '/commande/cosmos-cancel/$orderId';
+    } else {
+      return {'success': true, 'skipped': true};
+    }
+
+    final uri = Uri.parse('${ApiConstants.baseUrl}$endpoint');
+    final res = await _client
+        .delete(uri, headers: _headers(jsonBody: false))
+        .timeout(const Duration(seconds: 25));
+    final decoded = _decodeBody(res);
+    if (res.statusCode >= 200 && res.statusCode < 300) {
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      return {'success': true};
+    }
+    throw ApiException(
+      _extractErrorMessage(res, decoded),
+      statusCode: res.statusCode,
+    );
+  }
+
+  // ---------------- ÉCHANGE COMMANDES (EXACT WEB) ----------------
+
+  Future<OrderModel> duplicateExchangeOrder(int orderId) async {
+    final data = await _post('/commande/$orderId/duplicate-exchange', {});
+    if (data is Map<String, dynamic>) {
+      return OrderModel.fromJson(data);
+    }
+    if (data is Map) {
+      return OrderModel.fromJson(Map<String, dynamic>.from(data));
+    }
+    throw ApiException('Impossible de créer la commande d\'échange.');
+  }
+
+  Future<Map<String, dynamic>> activateExchangeForOrders(List<int> ids) async {
+    final data = await _post('/commande/activate-exchange', {
+      'commandeIds': ids,
+    });
+    if (data is Map) return Map<String, dynamic>.from(data);
+    return {'updatedCount': ids.length};
+  }
+
+  Future<Map<String, dynamic>> configureExchange(
+    int orderId, {
+    String? oldBordereau,
+    double? exchangePrice,
+    String? exchangeComment,
+  }) async {
+    final data = await _post('/commande/$orderId/exchange', {
+      'oldBordereau': (oldBordereau ?? '').trim(),
+      'exchangePrice': exchangePrice ?? 0,
+      'exchangeComment': (exchangeComment ?? '').trim(),
+    });
+    if (data is Map) return Map<String, dynamic>.from(data);
+    return {'success': true};
+  }
+
+  Future<void> deactivateExchange(int orderId) async {
+    final uri = Uri.parse(
+      '${ApiConstants.baseUrl}/commande/$orderId/deactivate-exchange',
+    );
+    final res = await _client
+        .patch(uri, headers: _headers(jsonBody: false))
+        .timeout(const Duration(seconds: 25));
+    if (res.statusCode >= 200 && res.statusCode < 300) return;
+    throw ApiException(
+      _extractErrorMessage(res, _decodeBody(res)),
+      statusCode: res.statusCode,
+    );
+  }
+
+  // ---------------- BORDEREAUX, PICKUP FIRST & EXPORT EXCEL ----------------
+
+  /// Retourne l'URL exacte du bordereau unitaire (identique à `downloadBordereau()` Web).
+  static String? singleBordereauUrl(OrderModel order) {
+    final comp = (order.deliveryCompany ?? '').toLowerCase().trim();
+    final nid = (order.numeroBordereau ?? '').trim();
+    if (comp.contains('jax')) {
+      return '${ApiConstants.baseUrl}/commande/jax/bordereau/${order.id}';
+    }
+    if (comp.contains('xdelivery') || comp.contains('x-delivery')) {
+      return '${ApiConstants.baseUrl}/commande/xdelivery/bordereau/${order.id}';
+    }
+    if (comp.contains('cosmos')) {
+      return '${ApiConstants.baseUrl}/commande/cosmos/bordereau/${order.id}';
+    }
+    if (comp.contains('qwikpak')) {
+      return '${ApiConstants.baseUrl}/commande/qwikpak/bordereau/${order.id}';
+    }
+    if (comp.contains('first')) {
+      return '${ApiConstants.baseUrl}/commande/first/bordereau/${order.id}';
+    }
+    if (comp.contains('navex') && nid.isNotEmpty) {
+      return '${ApiConstants.baseUrl}/commande/navex/bordereau/${Uri.encodeComponent(nid)}';
+    }
+    if (nid.isNotEmpty) {
+      return '${ApiConstants.baseUrl}/commande/${Uri.encodeComponent(nid)}';
+    }
+    return null;
+  }
+
+  Future<({Uint8List bytes, String fileName, String mimeType})>
+      downloadBinaryGet(
+    String fullUrl, {
+    required String fallbackFileName,
+    String fallbackMimeType = 'application/pdf',
+  }) async {
+    final uri = Uri.parse(fullUrl);
+    final res = await _client
+        .get(uri, headers: _headers(jsonBody: false))
+        .timeout(const Duration(seconds: 45));
+    if (res.statusCode >= 200 && res.statusCode < 300 && res.bodyBytes.isNotEmpty) {
+      final ct = (res.headers['content-type'] ?? fallbackMimeType).toLowerCase();
+      final ext = ct.contains('html')
+          ? 'html'
+          : ct.contains('spreadsheet') || ct.contains('excel')
+              ? 'xlsx'
+              : ct.contains('pdf')
+                  ? 'pdf'
+                  : fallbackFileName.split('.').last;
+      final base = fallbackFileName.contains('.')
+          ? fallbackFileName.substring(0, fallbackFileName.lastIndexOf('.'))
+          : fallbackFileName;
+      return (
+        bytes: res.bodyBytes,
+        fileName: '$base.$ext',
+        mimeType: ct.split(';').first.trim(),
+      );
+    }
+    throw ApiException(
+      _extractErrorMessage(res, _decodeBody(res)),
+      statusCode: res.statusCode,
+    );
+  }
+
+  Future<({Uint8List bytes, String fileName, String mimeType})>
+      downloadMultipleBordereauxBytes({
+    required String carrierKey,
+    required List<OrderModel> orders,
+  }) async {
+    final key = carrierKey.toLowerCase().trim();
+    if (key.contains('intigo')) {
+      final nids = orders
+          .map((o) => (o.numeroBordereau ?? '').trim())
+          .where((n) => n.isNotEmpty)
+          .toList();
+      final qs = nids.map((n) => 'nids=${Uri.encodeComponent(n)}').join('&');
+      return downloadBinaryGet(
+        '${ApiConstants.baseUrl}/commande/multiple?$qs',
+        fallbackFileName: 'Intigo_Bordereaux.html',
+        fallbackMimeType: 'text/html',
+      );
+    }
+
+    String path;
+    String fileName;
+    if (key.contains('jax')) {
+      path = '/commande/jax/bordereau/multiple';
+      fileName = 'JAX_Bordereaux.pdf';
+    } else if (key.contains('xdelivery') || key.contains('x-delivery')) {
+      path = '/commande/xdelivery/bordereau/multiple';
+      fileName = 'XDelivery_Bordereaux.pdf';
+    } else if (key.contains('cosmos')) {
+      path = '/commande/cosmos/bordereau/multiple';
+      fileName = 'Cosmos_Bordereaux.pdf';
+    } else if (key.contains('qwikpak')) {
+      path = '/commande/qwikpak/bordereau/multiple';
+      fileName = 'QwikPak_Bordereaux.pdf';
+    } else if (key.contains('first')) {
+      path = '/commande/first/bordereau/multiple';
+      fileName = 'First_Bordereaux.pdf';
+    } else {
+      throw ApiException('Téléchargement multiple non supporté pour $carrierKey.');
+    }
+
+    final uri = Uri.parse('${ApiConstants.baseUrl}$path');
+    final res = await _client
+        .post(
+          uri,
+          headers: _headers(),
+          body: jsonEncode({'orderIds': orders.map((o) => o.id).toList()}),
+        )
+        .timeout(const Duration(seconds: 60));
+    if (res.statusCode >= 200 && res.statusCode < 300 && res.bodyBytes.isNotEmpty) {
+      return (
+        bytes: res.bodyBytes,
+        fileName: fileName,
+        mimeType: 'application/pdf',
+      );
+    }
+    throw ApiException(
+      _extractErrorMessage(res, _decodeBody(res)),
+      statusCode: res.statusCode,
+    );
+  }
+
+  Future<Map<String, dynamic>> createFirstPickup(List<int> orderIds) async {
+    final data = await _post('/commande/first/pickup', {'orderIds': orderIds});
+    if (data is Map) return Map<String, dynamic>.from(data);
+    return {'success': true};
+  }
+
+  Future<Uint8List> printFirstPickupPdf(String pickupId, int storeId) async {
+    final uri = Uri.parse(
+      '${ApiConstants.baseUrl}/commande/first/pickup/print/${Uri.encodeComponent(pickupId.trim())}?storeId=$storeId',
+    );
+    final res = await _client
+        .post(uri, headers: _headers(), body: '{}')
+        .timeout(const Duration(seconds: 45));
+    if (res.statusCode >= 200 && res.statusCode < 300 && res.bodyBytes.isNotEmpty) {
+      return res.bodyBytes;
+    }
+    throw ApiException(
+      _extractErrorMessage(res, _decodeBody(res)),
+      statusCode: res.statusCode,
+    );
+  }
+
+  Future<Uint8List> downloadOrdersExcelBytes(
+    int storeId,
+    String ddMmYyyy,
+  ) async {
+    final res = await downloadBinaryGet(
+      '${ApiConstants.baseUrl}/commande/download-excel/$storeId?date=${Uri.encodeComponent(ddMmYyyy)}',
+      fallbackFileName: 'Commandes_$ddMmYyyy.xlsx',
+      fallbackMimeType:
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    return res.bytes;
+  }
+
+  // ---------------- MESSAGES RAPIDES WHATSAPP (EXACT WEB) ----------------
+
+  Future<List<Map<String, dynamic>>> getQuickMessages(int storeId) async {
+    final data = await _get('/stores/$storeId/getAllMsgRapidesByStore');
+    if (data is List) {
+      return data
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    return const [];
+  }
+
+  Future<Map<String, dynamic>> createQuickMessage(
+    int storeId, {
+    required String titre,
+    required String message,
+  }) async {
+    final data = await _post('/stores/$storeId/createMsgRapide', {
+      'titre': titre.trim(),
+      'message': message.trim(),
+    });
+    if (data is Map) return Map<String, dynamic>.from(data);
+    return {'titre': titre.trim(), 'message': message.trim()};
+  }
+
+  Future<void> deleteQuickMessage(int msgId) async {
+    await _delete('/stores/deleteMsgRapide/$msgId');
+  }
+
   // ---------------- PRODUCTS & STOCK ----------------
 
   Future<List<ProductModel>> getProductsByStore(int storeId) async {
