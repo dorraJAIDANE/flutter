@@ -56,7 +56,7 @@ class OrderMonitorService : Service() {
         const val FOREGROUND_NOTIF_ID = 40001
         const val EXTRA_OPEN_ORDERS = "xfy_open_orders_tab"
 
-        private const val POLL_INTERVAL_SECONDS = 12L
+        private const val POLL_INTERVAL_SECONDS = 25L
         private const val API_RECENT_BASE = "https://xfy.tn/api/commande/recent/"
 
         @Volatile

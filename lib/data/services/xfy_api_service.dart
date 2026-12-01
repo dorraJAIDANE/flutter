@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
@@ -85,11 +86,51 @@ class XfyApiService {
     return 'Erreur serveur (${res.statusCode}). Veuillez réessayer.';
   }
 
+  Future<http.Response> _sendRequest(
+    Future<http.Response> Function() execute, {
+    Duration timeout = const Duration(seconds: 25),
+    bool retryOnce = false,
+  }) async {
+    for (int attempt = 0; attempt <= (retryOnce ? 1 : 0); attempt++) {
+      try {
+        return await execute().timeout(timeout);
+      } on TimeoutException {
+        if (attempt == 0 && retryOnce) {
+          await Future<void>.delayed(const Duration(milliseconds: 900));
+          continue;
+        }
+        throw ApiException(
+          'Le serveur XFY met trop de temps à répondre. Réessayez dans quelques secondes.',
+          statusCode: 408,
+        );
+      } on SocketException {
+        if (attempt == 0 && retryOnce) {
+          await Future<void>.delayed(const Duration(milliseconds: 900));
+          continue;
+        }
+        throw ApiException(
+          'Connexion impossible au serveur XFY. Vérifiez votre connexion Internet.',
+        );
+      } on http.ClientException {
+        if (attempt == 0 && retryOnce) {
+          await Future<void>.delayed(const Duration(milliseconds: 900));
+          continue;
+        }
+        throw ApiException(
+          'Connexion interrompue avec le serveur XFY. Veuillez réessayer.',
+        );
+      }
+    }
+    throw ApiException('Erreur réseau inattendue.');
+  }
+
   Future<dynamic> _get(String path) async {
     final uri = Uri.parse('${ApiConstants.baseUrl}$path');
-    final res = await _client
-        .get(uri, headers: _headers(jsonBody: false))
-        .timeout(const Duration(seconds: 25));
+    final res = await _sendRequest(
+      () => _client.get(uri, headers: _headers(jsonBody: false)),
+      timeout: const Duration(seconds: 25),
+      retryOnce: true,
+    );
     final decoded = _decodeBody(res);
     if (res.statusCode >= 200 && res.statusCode < 300) {
       return decoded;
@@ -99,9 +140,10 @@ class XfyApiService {
 
   Future<dynamic> _post(String path, Map<String, dynamic> body) async {
     final uri = Uri.parse('${ApiConstants.baseUrl}$path');
-    final res = await _client
-        .post(uri, headers: _headers(), body: jsonEncode(body))
-        .timeout(const Duration(seconds: 25));
+    final res = await _sendRequest(
+      () => _client.post(uri, headers: _headers(), body: jsonEncode(body)),
+      timeout: const Duration(seconds: 25),
+    );
     final decoded = _decodeBody(res);
     if (res.statusCode >= 200 && res.statusCode < 300) {
       return decoded;
@@ -119,9 +161,10 @@ class XfyApiService {
 
   Future<dynamic> _put(String path, Map<String, dynamic> body) async {
     final uri = Uri.parse('${ApiConstants.baseUrl}$path');
-    final res = await _client
-        .put(uri, headers: _headers(), body: jsonEncode(body))
-        .timeout(const Duration(seconds: 25));
+    final res = await _sendRequest(
+      () => _client.put(uri, headers: _headers(), body: jsonEncode(body)),
+      timeout: const Duration(seconds: 25),
+    );
     final decoded = _decodeBody(res);
     if (res.statusCode >= 200 && res.statusCode < 300) {
       return decoded;
@@ -131,9 +174,10 @@ class XfyApiService {
 
   Future<dynamic> _patch(String path, Map<String, dynamic> body) async {
     final uri = Uri.parse('${ApiConstants.baseUrl}$path');
-    final res = await _client
-        .patch(uri, headers: _headers(), body: jsonEncode(body))
-        .timeout(const Duration(seconds: 25));
+    final res = await _sendRequest(
+      () => _client.patch(uri, headers: _headers(), body: jsonEncode(body)),
+      timeout: const Duration(seconds: 25),
+    );
     final decoded = _decodeBody(res);
     if (res.statusCode >= 200 && res.statusCode < 300) {
       return decoded;
@@ -143,9 +187,10 @@ class XfyApiService {
 
   Future<void> _delete(String path) async {
     final uri = Uri.parse('${ApiConstants.baseUrl}$path');
-    final res = await _client
-        .delete(uri, headers: _headers(jsonBody: false))
-        .timeout(const Duration(seconds: 25));
+    final res = await _sendRequest(
+      () => _client.delete(uri, headers: _headers(jsonBody: false)),
+      timeout: const Duration(seconds: 25),
+    );
     if (res.statusCode >= 200 && res.statusCode < 300) {
       return;
     }
@@ -283,9 +328,11 @@ class XfyApiService {
   /// (évite tout gel de l'interface lorsqu'une boutique possède des milliers de commandes).
   Future<dynamic> _getLargeJson(String path) async {
     final uri = Uri.parse('${ApiConstants.baseUrl}$path');
-    final res = await _client
-        .get(uri, headers: _headers(jsonBody: false))
-        .timeout(const Duration(seconds: 25));
+    final res = await _sendRequest(
+      () => _client.get(uri, headers: _headers(jsonBody: false)),
+      timeout: const Duration(seconds: 40),
+      retryOnce: true,
+    );
     if (res.statusCode >= 200 && res.statusCode < 300) {
       if (res.bodyBytes.isEmpty) return null;
       if (res.bodyBytes.length > 24576) {

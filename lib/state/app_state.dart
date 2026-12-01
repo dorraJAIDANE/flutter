@@ -52,6 +52,7 @@ class AppState extends ChangeNotifier {
   Map<String, String> _productImageIndex = const {};
   int _productImageIndexVersion = -1;
   bool _isSyncingCarrierStatuses = false;
+  DateTime? _lastCarrierSyncAt;
 
   bool isBackgroundMonitorRunning = false;
   bool isIgnoringBatteryOptimizations = true;
@@ -1364,9 +1365,16 @@ class AppState extends ChangeNotifier {
   }
 
   /// Rafraîchissement léger et non-bloquant des statuts de livraison des commandes récentes en transit.
+  /// Limité à 1 fois toutes les 3 minutes et 6 colis max pour ne jamais surcharger le serveur
+  /// lorsque des centaines de vendeurs utilisent l'application simultanément.
   Future<void> syncActiveCarrierStatusesInBackground() async {
     if (_isSyncingCarrierStatuses) return;
+    if (_lastCarrierSyncAt != null &&
+        DateTime.now().difference(_lastCarrierSyncAt!).inMinutes < 3) {
+      return;
+    }
     _isSyncingCarrierStatuses = true;
+    _lastCarrierSyncAt = DateTime.now();
     try {
       const finalTokens = [
         'colis livré',
@@ -1389,13 +1397,13 @@ class AppState extends ChangeNotifier {
         final cur = (o.statutIntigo ?? '').toLowerCase().trim();
         if (cur.isNotEmpty && finalTokens.any((f) => cur == f)) continue;
         candidates.add(o);
-        if (candidates.length >= 15) break;
+        if (candidates.length >= 6) break;
       }
       if (candidates.isEmpty) return;
 
       bool anyUpdated = false;
-      for (int i = 0; i < candidates.length; i += 3) {
-        final chunk = candidates.skip(i).take(3).toList();
+      for (int i = 0; i < candidates.length; i += 2) {
+        final chunk = candidates.skip(i).take(2).toList();
         await Future.wait(chunk.map((o) async {
           try {
             final res = await api.fetchCarrierParcelStatus(o);

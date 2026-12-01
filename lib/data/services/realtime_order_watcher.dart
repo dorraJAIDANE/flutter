@@ -81,12 +81,12 @@ class RealtimeOrderWatcher {
     }
 
     _pollTimer ??= Timer.periodic(
-      const Duration(seconds: 15),
+      const Duration(seconds: 25),
       (_) {
-        // Quand STOMP WebSocket est connecté, on vérifie en secours seulement toutes les 45s
+        // Quand STOMP WebSocket est connecté (push temps réel), on vérifie en secours seulement toutes les 90s
         if (_stompConnected &&
             _lastPollSuccess != null &&
-            DateTime.now().difference(_lastPollSuccess!).inSeconds < 45) {
+            DateTime.now().difference(_lastPollSuccess!).inSeconds < 90) {
           return;
         }
         checkNow();
