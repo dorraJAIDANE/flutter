@@ -545,30 +545,23 @@ class _XfyChatbotSheetState extends State<XfyChatbotSheet> {
                 child: Row(
                   children: [
                     SizedBox(
-                      width: 36,
-                      height: 36,
+                      width: 38,
+                      height: 38,
                       child: Stack(
                         clipBehavior: Clip.none,
                         children: [
-                          Container(
-                            width: 36,
-                            height: 36,
-                            decoration: const BoxDecoration(
-                              color: Colors.white,
-                              shape: BoxShape.circle,
-                            ),
-                            clipBehavior: Clip.antiAlias,
-                            child: Image.asset(
-                              'assets/images/xfy_bot_mascot.png',
-                              fit: BoxFit.cover,
-                            ),
+                          Image.asset(
+                            'assets/images/xfy_bot_mascot.png',
+                            width: 38,
+                            height: 38,
+                            fit: BoxFit.contain,
                           ),
                           Positioned(
                             right: -1,
-                            bottom: -1,
+                            bottom: 0,
                             child: Container(
-                              width: 11,
-                              height: 11,
+                              width: 10,
+                              height: 10,
                               decoration: BoxDecoration(
                                 color: const Color(0xFF16C654),
                                 shape: BoxShape.circle,

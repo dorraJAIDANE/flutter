@@ -583,62 +583,37 @@ class _WebChatbotToggleBubbleState extends State<_WebChatbotToggleBubble>
           );
         },
         child: SizedBox(
-          width: 62,
-          height: 62,
+          width: 66,
+          height: 66,
           child: Stack(
             clipBehavior: Clip.none,
             children: [
-              Material(
-                color: Colors.white,
-                shape: const CircleBorder(),
-                elevation: 0,
-                child: InkWell(
-                  customBorder: const CircleBorder(),
-                  onTap: widget.onTap,
-                  child: Container(
-                    width: 62,
-                    height: 62,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Colors.white,
-                      border: Border.all(
-                        color: const Color(0xFF2563EB).withValues(alpha: 0.16),
-                        width: 2,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: const Color(0xFF2563EB).withValues(alpha: 0.24),
-                          blurRadius: 20,
-                          offset: const Offset(0, 8),
-                        ),
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.08),
-                          blurRadius: 8,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: Image.asset(
-                      'assets/images/xfy_bot_mascot.png',
-                      fit: BoxFit.cover,
-                      filterQuality: FilterQuality.medium,
-                    ),
+              // Uniquement le Robot 3D détouré sans aucun fond blanc
+              GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTap: widget.onTap,
+                child: SizedBox(
+                  width: 66,
+                  height: 66,
+                  child: Image.asset(
+                    'assets/images/xfy_bot_mascot.png',
+                    fit: BoxFit.contain,
+                    filterQuality: FilterQuality.medium,
                   ),
                 ),
               ),
               // Pastille verte "en ligne" bordée de blanc en haut à droite
               Positioned(
-                top: 1,
-                right: 1,
+                top: 2,
+                right: 2,
                 child: IgnorePointer(
                   child: Container(
-                    width: 15,
-                    height: 15,
+                    width: 14,
+                    height: 14,
                     decoration: BoxDecoration(
                       color: const Color(0xFF16C654),
                       shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white, width: 2.5),
+                      border: Border.all(color: Colors.white, width: 2.2),
                       boxShadow: [
                         BoxShadow(
                           color:

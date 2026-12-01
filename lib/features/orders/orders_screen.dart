@@ -39,7 +39,6 @@ class _OrdersScreenState extends State<OrdersScreen> {
   Map<String, int> _cachedStatusCounts = const {};
   String? _cachedVisibleKey;
   List<OrderModel> _cachedVisible = const [];
-  double _cachedVisibleTotal = 0;
   Map<String, List<int>> _cachedDuplicateIdsByPhone = const {};
 
   @override
@@ -251,10 +250,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
             .where((o) => o.normalizedStatus == _selectedStatus)
             .toList();
       }
-      double sum = 0;
       final dupMap = <String, List<int>>{};
       for (final o in vis) {
-        sum += o.effectiveTotal;
         final phoneKey = _normalizePhoneKey(o.phoneNumber);
         if (phoneKey.isNotEmpty) {
           dupMap.putIfAbsent(phoneKey, () => []).add(o.id);
@@ -262,7 +259,6 @@ class _OrdersScreenState extends State<OrdersScreen> {
       }
       _cachedVisibleKey = visibleKey;
       _cachedVisible = vis;
-      _cachedVisibleTotal = sum;
       _cachedDuplicateIdsByPhone = dupMap;
     }
   }
@@ -564,7 +560,6 @@ class _OrdersScreenState extends State<OrdersScreen> {
     final allOrders = widget.state.orders;
     _ensureFilteredCache(allOrders);
     final visible = _cachedVisible;
-    final visibleTotalTnd = _cachedVisibleTotal;
 
     final selectedOrders = _resolveSelectedOrders(allOrders);
     final selectedCount = selectedOrders.length;
@@ -574,10 +569,6 @@ class _OrdersScreenState extends State<OrdersScreen> {
       (o) =>
           o.hasBordereau &&
           (o.deliveryCompany ?? '').toLowerCase().contains('first'),
-    );
-    final selectedTotalTnd = selectedOrders.fold<double>(
-      0,
-      (acc, o) => acc + o.effectiveTotal,
     );
 
     return Scaffold(
@@ -685,7 +676,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
             ),
           ),
 
-          // 2. Filtre DATE (Toutes, Aujourd'hui, Hier, Jour précis, 7 jours, Ce mois, Période)
+          // 2. Filtre DATE (Calendrier & Jour précis au tout début, puis Toutes, Aujourd'hui, Hier, 7 jours, Ce mois)
           Container(
             color: XfyColors.surface,
             padding: const EdgeInsets.only(bottom: 8),
@@ -695,6 +686,18 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 children: [
+                  _DateFilterPill(
+                    label: _customRangeLabel,
+                    icon: Icons.calendar_month_rounded,
+                    selected: _datePreset == 'custom',
+                    onTap: _pickCustomDateRange,
+                  ),
+                  _DateFilterPill(
+                    label: _singleDayLabel,
+                    icon: Icons.today_rounded,
+                    selected: _datePreset == 'single_day',
+                    onTap: _pickSingleDay,
+                  ),
                   _DateFilterPill(
                     label: AppL10n.t('orders_all_dates'),
                     icon: Icons.all_inclusive_rounded,
@@ -716,12 +719,6 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     onTap: () => setState(() => _datePreset = 'yesterday'),
                   ),
                   _DateFilterPill(
-                    label: _singleDayLabel,
-                    icon: Icons.today_rounded,
-                    selected: _datePreset == 'single_day',
-                    onTap: _pickSingleDay,
-                  ),
-                  _DateFilterPill(
                     label: AppL10n.t('period_7days'),
                     selected: _datePreset == '7days',
                     onTap: () => setState(() => _datePreset = '7days'),
@@ -730,12 +727,6 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     label: AppL10n.t('period_month'),
                     selected: _datePreset == 'month',
                     onTap: () => setState(() => _datePreset = 'month'),
-                  ),
-                  _DateFilterPill(
-                    label: _customRangeLabel,
-                    icon: Icons.calendar_month_rounded,
-                    selected: _datePreset == 'custom',
-                    onTap: _pickCustomDateRange,
                   ),
                 ],
               ),
@@ -848,19 +839,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   ),
                 ],
                 const Spacer(),
-                Text(
-                  XfyFormatters.formatTnd(
-                    selectedCount > 0 ? selectedTotalTnd : visibleTotalTnd,
-                  ),
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w800,
-                    color: XfyColors.primaryDark,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                ),
-                if (_datePreset != 'all') ...[
-                  const SizedBox(width: 8),
+                if (_datePreset != 'all')
                   GestureDetector(
                     onTap: () => setState(() {
                       _datePreset = 'all';
@@ -873,7 +852,6 @@ class _OrdersScreenState extends State<OrdersScreen> {
                       color: XfyColors.primaryVibrant,
                     ),
                   ),
-                ],
               ],
             ),
           ),
