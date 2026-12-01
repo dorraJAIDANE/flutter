@@ -49,9 +49,16 @@ class _ProductsScreenState extends State<ProductsScreen> {
     return Scaffold(
       backgroundColor: XfyColors.canvas,
       appBar: AppBar(
+        titleSpacing: 16,
         title: Row(
           children: [
-            Text(AppL10n.t('products_title')),
+            Flexible(
+              child: Text(
+                AppL10n.t('products_title'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
             const SizedBox(width: 8),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -76,26 +83,39 @@ class _ProductsScreenState extends State<ProductsScreen> {
             onPressed: () => widget.state.refreshProducts(),
             icon: const Icon(Icons.refresh_rounded),
           ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'xfy_add_product_fab',
-        backgroundColor: XfyColors.primaryVibrant,
-        foregroundColor: Colors.white,
-        elevation: 3,
-        onPressed: () {
-          HapticFeedback.lightImpact();
-          Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => AddProductScreen(state: widget.state),
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: XfyColors.primaryVibrant,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 0),
+                minimumSize: const Size(0, 36),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(11),
+                ),
+              ),
+              onPressed: () {
+                HapticFeedback.lightImpact();
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => AddProductScreen(state: widget.state),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.add_rounded, size: 18),
+              label: Text(
+                AppL10n.t('products_new'),
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
             ),
-          );
-        },
-        icon: const Icon(Icons.add_rounded),
-        label: Text(
-          AppL10n.t('products_new'),
-          style: const TextStyle(fontWeight: FontWeight.w700),
-        ),
+          ),
+        ],
       ),
       body: Column(
         children: [

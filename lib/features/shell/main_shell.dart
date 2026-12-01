@@ -174,13 +174,10 @@ class _MainShellState extends State<MainShell> {
                     ),
                   ),
                 ),
-              // Bulle flottante Assistant IA — Design 100 % identique au Web (`.chatbot-toggle`)
-              // Onglets 0 (Commandes) et 1 (Produits) possèdent un FAB en bas à droite -> remonte au-dessus sans chevaucher
-              AnimatedPositionedDirectional(
-                duration: const Duration(milliseconds: 220),
-                curve: Curves.easeOutCubic,
+              // Bulle flottante Mascotte 3D Assistant IA — seule et propre en bas à droite (identique au Web)
+              PositionedDirectional(
                 end: 16,
-                bottom: (activeIndex == 0 || activeIndex == 1) ? 90 : 18,
+                bottom: 18,
                 child: _WebChatbotToggleBubble(
                   onTap: () {
                     HapticFeedback.mediumImpact();
@@ -492,11 +489,11 @@ class _NavItem extends StatelessWidget {
   }
 }
 
-/// Bulle flottante Chatbot 100 % identique à `.chatbot-toggle` du Web XFY :
-/// • Cercle bleu dégradé `#4A90E2 → #357ABD` (60×60)
-/// • Halo pulsant bleu (`rgba(74, 144, 226, 0.4)`, cycle 2,5 s)
-/// • Flottement vertical doux (`0 → -6 px`, cycle 3 s)
-/// • Icône bulle de message blanche à 3 lignes identique au SVG Web
+/// Bulle flottante Mascotte 3D Robot XFY — 100 % identique au Web (`.chatbot-toggle`) :
+/// • Cercle blanc net (62×62) avec la mascotte Robot 3D XFY et son casque-micro
+/// • Anneau lumineux pulsant fin autour de la bulle (`rgba(59, 130, 246, 0.34)`)
+/// • Pastille verte "en ligne" bordée de blanc en haut à droite
+/// • Flottement vertical doux (`0 → -5 px`)
 class _WebChatbotToggleBubble extends StatefulWidget {
   const _WebChatbotToggleBubble({required this.onTap});
 
@@ -510,10 +507,10 @@ class _WebChatbotToggleBubble extends StatefulWidget {
 class _WebChatbotToggleBubbleState extends State<_WebChatbotToggleBubble>
     with TickerProviderStateMixin {
   late final AnimationController _floatCtrl;
-  late final AnimationController _pulseCtrl;
+  late final AnimationController _ringCtrl;
   late final Animation<double> _floatY;
-  late final Animation<double> _pulseScale;
-  late final Animation<double> _pulseOpacity;
+  late final Animation<double> _ringScale;
+  late final Animation<double> _ringOpacity;
 
   @override
   void initState() {
@@ -522,26 +519,27 @@ class _WebChatbotToggleBubbleState extends State<_WebChatbotToggleBubble>
       vsync: this,
       duration: const Duration(milliseconds: 1500),
     )..repeat(reverse: true);
-    _floatY = Tween<double>(begin: 0, end: -6).animate(
+    _floatY = Tween<double>(begin: 0, end: -5).animate(
       CurvedAnimation(parent: _floatCtrl, curve: Curves.easeInOut),
     );
 
-    _pulseCtrl = AnimationController(
+    _ringCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1250),
-    )..repeat(reverse: true);
-    _pulseScale = Tween<double>(begin: 1.0, end: 1.36).animate(
-      CurvedAnimation(parent: _pulseCtrl, curve: Curves.easeInOut),
+      duration: const Duration(milliseconds: 2400),
+    )..repeat();
+    _ringScale = Tween<double>(begin: 0.98, end: 1.30).animate(
+      CurvedAnimation(parent: _ringCtrl, curve: Curves.easeOut),
     );
-    _pulseOpacity = Tween<double>(begin: 0.45, end: 0.14).animate(
-      CurvedAnimation(parent: _pulseCtrl, curve: Curves.easeInOut),
-    );
+    _ringOpacity = TweenSequence<double>([
+      TweenSequenceItem(tween: Tween(begin: 0.72, end: 0.20), weight: 70),
+      TweenSequenceItem(tween: Tween(begin: 0.20, end: 0.0), weight: 30),
+    ]).animate(_ringCtrl);
   }
 
   @override
   void dispose() {
     _floatCtrl.dispose();
-    _pulseCtrl.dispose();
+    _ringCtrl.dispose();
     super.dispose();
   }
 
@@ -549,26 +547,32 @@ class _WebChatbotToggleBubbleState extends State<_WebChatbotToggleBubble>
   Widget build(BuildContext context) {
     return RepaintBoundary(
       child: AnimatedBuilder(
-        animation: Listenable.merge([_floatCtrl, _pulseCtrl]),
+        animation: Listenable.merge([_floatCtrl, _ringCtrl]),
         builder: (context, child) {
           return Transform.translate(
             offset: Offset(0, _floatY.value),
             child: SizedBox(
-              width: 68,
-              height: 68,
+              width: 72,
+              height: 72,
               child: Stack(
                 alignment: Alignment.center,
                 clipBehavior: Clip.none,
                 children: [
-                  Transform.scale(
-                    scale: _pulseScale.value,
-                    child: Container(
-                      width: 60,
-                      height: 60,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: const Color(0xFF4A90E2)
-                            .withValues(alpha: _pulseOpacity.value),
+                  // Anneau pulsant fin autour de la mascotte (comme sur la photo modèle)
+                  IgnorePointer(
+                    child: Transform.scale(
+                      scale: _ringScale.value,
+                      child: Container(
+                        width: 68,
+                        height: 68,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: const Color(0xFF3B82F6)
+                                .withValues(alpha: _ringOpacity.value),
+                            width: 3.5,
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -578,76 +582,78 @@ class _WebChatbotToggleBubbleState extends State<_WebChatbotToggleBubble>
             ),
           );
         },
-        child: Material(
-          color: Colors.transparent,
-          shape: const CircleBorder(),
-          child: InkWell(
-            customBorder: const CircleBorder(),
-            onTap: widget.onTap,
-            child: Ink(
-              width: 60,
-              height: 60,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: const LinearGradient(
-                  colors: [Color(0xFF4A90E2), Color(0xFF357ABD)],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: const Color(0xFF4A90E2).withValues(alpha: 0.36),
-                    blurRadius: 18,
-                    offset: const Offset(0, 8),
+        child: SizedBox(
+          width: 62,
+          height: 62,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Material(
+                color: Colors.white,
+                shape: const CircleBorder(),
+                elevation: 0,
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: widget.onTap,
+                  child: Container(
+                    width: 62,
+                    height: 62,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Colors.white,
+                      border: Border.all(
+                        color: const Color(0xFF2563EB).withValues(alpha: 0.16),
+                        width: 2,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0xFF2563EB).withValues(alpha: 0.24),
+                          blurRadius: 20,
+                          offset: const Offset(0, 8),
+                        ),
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.08),
+                          blurRadius: 8,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Image.asset(
+                      'assets/images/xfy_bot_mascot.png',
+                      fit: BoxFit.cover,
+                      filterQuality: FilterQuality.medium,
+                    ),
                   ),
-                ],
-              ),
-              child: Center(
-                child: CustomPaint(
-                  size: const Size(27, 27),
-                  painter: _WebChatBubbleIconPainter(),
                 ),
               ),
-            ),
+              // Pastille verte "en ligne" bordée de blanc en haut à droite
+              Positioned(
+                top: 1,
+                right: 1,
+                child: IgnorePointer(
+                  child: Container(
+                    width: 15,
+                    height: 15,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF16C654),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 2.5),
+                      boxShadow: [
+                        BoxShadow(
+                          color:
+                              const Color(0xFF16C654).withValues(alpha: 0.45),
+                          blurRadius: 5,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
-}
-
-class _WebChatBubbleIconPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final sx = size.width / 24.0;
-    final sy = size.height / 24.0;
-
-    final path = Path()..fillType = PathFillType.evenOdd;
-
-    // Bulle principale avec coins arrondis et pointe en bas à gauche (SVG Web exact)
-    path.moveTo(4 * sx, 2 * sy);
-    path.lineTo(20 * sx, 2 * sy);
-    path.quadraticBezierTo(22 * sx, 2 * sy, 22 * sx, 4 * sy);
-    path.lineTo(22 * sx, 16 * sy);
-    path.quadraticBezierTo(22 * sx, 18 * sy, 20 * sx, 18 * sy);
-    path.lineTo(6 * sx, 18 * sy);
-    path.lineTo(2 * sx, 22 * sy);
-    path.lineTo(2 * sx, 4 * sy);
-    path.quadraticBezierTo(2 * sx, 2 * sy, 4 * sx, 2 * sy);
-    path.close();
-
-    // 3 lignes de texte découpées à l'intérieur (identiques au SVG Web)
-    path.addRect(Rect.fromLTWH(6 * sx, 6.2 * sy, 12 * sx, 1.8 * sy));
-    path.addRect(Rect.fromLTWH(6 * sx, 9.6 * sy, 12 * sx, 1.8 * sy));
-    path.addRect(Rect.fromLTWH(6 * sx, 13.0 * sy, 8 * sx, 1.8 * sy));
-
-    final paint = Paint()
-      ..color = Colors.white
-      ..style = PaintingStyle.fill
-      ..isAntiAlias = true;
-    canvas.drawPath(path, paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
