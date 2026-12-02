@@ -19,12 +19,46 @@ class ProductsScreen extends StatefulWidget {
 
 class _ProductsScreenState extends State<ProductsScreen> {
   final _searchCtrl = TextEditingController();
-  String _stockFilter = 'all'; // all | in | low | out
+  String _stockFilter = 'all'; // all | in | low | out | visible | hidden
+  final Set<int> _togglingVisibilityIds = {};
 
   @override
   void dispose() {
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _toggleProductVisibility(ProductModel product) async {
+    if (_togglingVisibilityIds.contains(product.id)) return;
+    HapticFeedback.selectionClick();
+    setState(() => _togglingVisibilityIds.add(product.id));
+    final target = !product.visible;
+    try {
+      final finalVisible =
+          await widget.state.updateProductVisibility(product, target);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            AppL10n.t(
+              finalVisible ? 'product_shown_toast' : 'product_hidden_toast',
+            ),
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: XfyColors.rose,
+          content: Text('Erreur : $e'),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _togglingVisibilityIds.remove(product.id));
+      }
+    }
   }
 
   List<ProductModel> _filtered(List<ProductModel> all) {
@@ -33,6 +67,8 @@ class _ProductsScreenState extends State<ProductsScreen> {
       if (_stockFilter == 'in' && p.isOutOfStock) return false;
       if (_stockFilter == 'low' && !p.isLowStock) return false;
       if (_stockFilter == 'out' && !p.isOutOfStock) return false;
+      if (_stockFilter == 'visible' && !p.visible) return false;
+      if (_stockFilter == 'hidden' && p.visible) return false;
       if (q.isEmpty) return true;
       return p.nom.toLowerCase().contains(q) ||
           (p.sku ?? '').toLowerCase().contains(q);
@@ -45,6 +81,8 @@ class _ProductsScreenState extends State<ProductsScreen> {
     final visible = _filtered(all);
     final outCount = all.where((p) => p.isOutOfStock).length;
     final lowCount = all.where((p) => p.isLowStock).length;
+    final shownCount = all.where((p) => p.visible).length;
+    final hiddenCount = all.where((p) => !p.visible).length;
 
     return Scaffold(
       backgroundColor: XfyColors.canvas,
@@ -178,6 +216,24 @@ class _ProductsScreenState extends State<ProductsScreen> {
                     color: XfyColors.rose,
                     onTap: () => setState(() => _stockFilter = 'out'),
                   ),
+                  _StockFilterChip(
+                    label: AppL10n.t(
+                      'products_visible_filter',
+                      {'n': '$shownCount'},
+                    ),
+                    selected: _stockFilter == 'visible',
+                    color: XfyColors.teal,
+                    onTap: () => setState(() => _stockFilter = 'visible'),
+                  ),
+                  _StockFilterChip(
+                    label: AppL10n.t(
+                      'products_hidden_filter',
+                      {'n': '$hiddenCount'},
+                    ),
+                    selected: _stockFilter == 'hidden',
+                    color: XfyColors.inkSecondary,
+                    onTap: () => setState(() => _stockFilter = 'hidden'),
+                  ),
                 ],
               ),
             ),
@@ -257,6 +313,8 @@ class _ProductsScreenState extends State<ProductsScreen> {
                           ],
                         )
                       : ListView.separated(
+                          keyboardDismissBehavior:
+                              ScrollViewKeyboardDismissBehavior.onDrag,
                           physics: const AlwaysScrollableScrollPhysics(
                             parent: BouncingScrollPhysics(),
                           ),
@@ -267,6 +325,10 @@ class _ProductsScreenState extends State<ProductsScreen> {
                             final product = visible[index];
                             return _ProductCard(
                               product: product,
+                              isTogglingVisibility:
+                                  _togglingVisibilityIds.contains(product.id),
+                              onToggleVisibility: () =>
+                                  _toggleProductVisibility(product),
                               onTap: () {
                                 HapticFeedback.selectionClick();
                                 showModalBottomSheet(
@@ -335,10 +397,17 @@ class _StockFilterChip extends StatelessWidget {
 }
 
 class _ProductCard extends StatelessWidget {
-  const _ProductCard({required this.product, required this.onTap});
+  const _ProductCard({
+    required this.product,
+    required this.onTap,
+    required this.onToggleVisibility,
+    this.isTogglingVisibility = false,
+  });
 
   final ProductModel product;
   final VoidCallback onTap;
+  final VoidCallback onToggleVisibility;
+  final bool isTogglingVisibility;
 
   @override
   Widget build(BuildContext context) {
@@ -373,28 +442,32 @@ class _ProductCard extends StatelessWidget {
           ),
           child: Row(
             children: [
-              Container(
-                width: 66,
-                height: 66,
-                decoration: BoxDecoration(
-                  color: XfyColors.canvas,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: XfyColors.border),
+              Opacity(
+                opacity: product.visible ? 1.0 : 0.55,
+                child: Container(
+                  width: 66,
+                  height: 66,
+                  decoration: BoxDecoration(
+                    color: XfyColors.canvas,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: XfyColors.border),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: product.resolvedImageUrl != null
+                      ? Image.network(
+                          product.resolvedImageUrl!,
+                          fit: BoxFit.cover,
+                          cacheWidth: 180,
+                          cacheHeight: 180,
+                          filterQuality: FilterQuality.low,
+                          errorBuilder: (_, _, _) => const Icon(
+                            Icons.image_outlined,
+                            color: XfyColors.inkMuted,
+                          ),
+                        )
+                      : const Icon(Icons.image_outlined,
+                          color: XfyColors.inkMuted),
                 ),
-                clipBehavior: Clip.antiAlias,
-                child: product.resolvedImageUrl != null
-                    ? Image.network(
-                        product.resolvedImageUrl!,
-                        fit: BoxFit.cover,
-                        cacheWidth: 180,
-                        cacheHeight: 180,
-                        filterQuality: FilterQuality.low,
-                        errorBuilder: (_, _, _) => const Icon(
-                          Icons.image_outlined,
-                          color: XfyColors.inkMuted,
-                        ),
-                      )
-                    : const Icon(Icons.image_outlined, color: XfyColors.inkMuted),
               ),
             const SizedBox(width: 12),
             Expanded(
@@ -439,7 +512,10 @@ class _ProductCard extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 6),
-                  Row(
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Container(
                         padding: const EdgeInsets.symmetric(
@@ -459,8 +535,69 @@ class _ProductCard extends StatelessWidget {
                           ),
                         ),
                       ),
-                      if (product.variants.isNotEmpty) ...[
-                        const SizedBox(width: 6),
+                      GestureDetector(
+                        onTap: isTogglingVisibility ? null : onToggleVisibility,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: product.visible
+                                ? XfyColors.emeraldSoft
+                                : const Color(0xFFF1F5F9),
+                            borderRadius: BorderRadius.circular(99),
+                            border: Border.all(
+                              color: product.visible
+                                  ? XfyColors.emerald.withValues(alpha: 0.35)
+                                  : XfyColors.border,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (isTogglingVisibility)
+                                SizedBox(
+                                  width: 10,
+                                  height: 10,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 1.6,
+                                    color: product.visible
+                                        ? XfyColors.emerald
+                                        : XfyColors.inkSecondary,
+                                  ),
+                                )
+                              else
+                                Container(
+                                  width: 6,
+                                  height: 6,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: product.visible
+                                        ? XfyColors.emerald
+                                        : XfyColors.inkMuted,
+                                  ),
+                                ),
+                              const SizedBox(width: 4),
+                              Text(
+                                AppL10n.t(
+                                  product.visible
+                                      ? 'product_visible'
+                                      : 'product_hidden',
+                                ),
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: product.visible
+                                      ? XfyColors.emerald
+                                      : XfyColors.inkSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (product.variants.isNotEmpty)
                         Text(
                           '${product.variants.length} variantes',
                           style: const TextStyle(
@@ -468,7 +605,6 @@ class _ProductCard extends StatelessWidget {
                             color: XfyColors.inkSecondary,
                           ),
                         ),
-                      ],
                     ],
                   ),
                 ],

@@ -112,6 +112,7 @@ class ProductModel {
     this.stock,
     this.imageUrl,
     this.livraisonGratuite = false,
+    this.visible = true,
     this.salesCount = 0,
     this.purchasePrice = 0,
     this.packagingCost = 0,
@@ -130,6 +131,7 @@ class ProductModel {
   final int? stock;
   final String? imageUrl;
   final bool livraisonGratuite;
+  final bool visible;
   final int salesCount;
   final double purchasePrice;
   final double packagingCost;
@@ -156,6 +158,7 @@ class ProductModel {
   ProductModel copyWith({
     int? stock,
     String? imageUrl,
+    bool? visible,
     List<ProductVariantModel>? variants,
   }) =>
       ProductModel(
@@ -169,6 +172,7 @@ class ProductModel {
         stock: stock ?? this.stock,
         imageUrl: imageUrl ?? this.imageUrl,
         livraisonGratuite: livraisonGratuite,
+        visible: visible ?? this.visible,
         salesCount: salesCount,
         purchasePrice: purchasePrice,
         packagingCost: packagingCost,
@@ -249,6 +253,7 @@ class ProductModel {
       stock: _parseNullableInt(json['stock'] ?? json['inStock'] ?? json['available']),
       imageUrl: thumb,
       livraisonGratuite: json['livraisonGratuite'] == true,
+      visible: json['visible'] != false,
       salesCount: _parseNullableInt(json['salesCount']) ?? 0,
       purchasePrice: _parseDouble(json['purchasePrice']),
       packagingCost: _parseDouble(json['packagingCost']),

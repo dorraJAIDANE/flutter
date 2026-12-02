@@ -211,6 +211,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
   DateTime? _promotionStart;
   String _inventory = 'IN_STOCK';
   bool _livraisonGratuite = false;
+  bool _visible = true;
 
   // 3. Images globales du produit
   final List<XFile> _globalFiles = [];
@@ -1245,6 +1246,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
       'store': {'id': storeId},
       'produitsSuggeres': _suggestedProductIds.map((id) => {'id': id}).toList(),
       'livraisonGratuite': _livraisonGratuite,
+      'visible': _visible,
       'variantTypes': variantTypesClean,
       'variants': variantsClean,
       'bundlesEnabled': _bundlesEnabled,
@@ -1490,9 +1492,76 @@ class _AddProductScreenState extends State<AddProductScreen> {
       body: Form(
         key: _formKey,
         child: ListView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           physics: const BouncingScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
           children: [
+            // 0. VISIBILITÉ SUR LE SITE
+            _webCard(
+              title: 'Afficher sur le site',
+              trailing: Switch(
+                value: _visible,
+                activeTrackColor: _kWebNavy,
+                onChanged: (v) {
+                  HapticFeedback.selectionClick();
+                  setState(() => _visible = v);
+                },
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _visible
+                          ? const Color(0xFFF0FDF4)
+                          : const Color(0xFFF1F5F9),
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 6,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: _visible
+                                ? const Color(0xFF22C55E)
+                                : const Color(0xFF94A3B8),
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          _visible ? 'Visible' : 'Masqué',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: _visible
+                                ? const Color(0xFF15803D)
+                                : const Color(0xFF64748B),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    _visible
+                        ? 'Ce produit est affiché sur votre site.'
+                        : 'Ce produit est masqué sur votre site.',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: Color(0xFF64748B),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
             // 1. DÉTAILS DU PRODUIT
             _webCard(
               title: 'Détails du produit',
@@ -1607,9 +1676,10 @@ class _AddProductScreenState extends State<AddProductScreen> {
                     ),
                     child: Column(
                       children: [
-                        ListenableBuilder(
-                          listenable: _descCtrl,
-                          builder: (context, _) => Container(
+                        TextFieldTapRegion(
+                          child: ListenableBuilder(
+                            listenable: _descCtrl,
+                            builder: (context, _) => Container(
                             width: double.infinity,
                             padding: const EdgeInsets.symmetric(
                               horizontal: 6,
@@ -1688,6 +1758,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
                               ),
                             ),
                           ),
+                        ),
                         ),
                         TextFormField(
                           controller: _descCtrl,

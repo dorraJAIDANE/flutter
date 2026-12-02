@@ -1622,6 +1622,20 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  Future<bool> updateProductVisibility(
+    ProductModel product,
+    bool visible,
+  ) async {
+    final finalVisible = await api.updateProductVisibility(product.id, visible);
+    final idx = products.indexWhere((p) => p.id == product.id);
+    if (idx >= 0) {
+      products[idx] = products[idx].copyWith(visible: finalVisible);
+      productsVersion++;
+      notifyListeners();
+    }
+    return finalVisible;
+  }
+
   Future<void> refreshClients() async {
     final storeId = selectedStore?.id;
     if (storeId == null) return;

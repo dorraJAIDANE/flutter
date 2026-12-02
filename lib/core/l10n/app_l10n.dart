@@ -210,6 +210,15 @@ class AppL10n {
     'products_empty': 'Aucun produit trouvé',
     'stock_out': 'Rupture',
     'stock_in_count': '{n} en stock',
+    'products_visible_filter': 'Visibles ({n})',
+    'products_hidden_filter': 'Masqués ({n})',
+    'product_visible': 'Visible',
+    'product_hidden': 'Masqué',
+    'product_show_on_site': 'Afficher sur le site',
+    'product_visible_desc': 'Ce produit est affiché sur votre site.',
+    'product_hidden_desc': 'Ce produit est masqué sur votre site.',
+    'product_shown_toast': 'Produit affiché sur votre site',
+    'product_hidden_toast': 'Produit masqué sur votre site',
 
     // Scanner
     'scanner_title': 'Scanner QR XFY',
@@ -494,6 +503,15 @@ class AppL10n {
     'products_empty': 'No products found',
     'stock_out': 'Out of stock',
     'stock_in_count': '{n} in stock',
+    'products_visible_filter': 'Visible ({n})',
+    'products_hidden_filter': 'Hidden ({n})',
+    'product_visible': 'Visible',
+    'product_hidden': 'Hidden',
+    'product_show_on_site': 'Show on website',
+    'product_visible_desc': 'This product is visible on your website.',
+    'product_hidden_desc': 'This product is hidden on your website.',
+    'product_shown_toast': 'Product is now visible on your website',
+    'product_hidden_toast': 'Product is now hidden on your website',
 
     // Scanner
     'scanner_title': 'XFY QR Scanner',
@@ -774,6 +792,15 @@ class AppL10n {
     'products_empty': 'لم يتم العثور على منتجات',
     'stock_out': 'نفد المخزون',
     'stock_in_count': '{n} في المخزون',
+    'products_visible_filter': 'مرئي ({n})',
+    'products_hidden_filter': 'مخفي ({n})',
+    'product_visible': 'مرئي',
+    'product_hidden': 'مخفي',
+    'product_show_on_site': 'عرض على الموقع',
+    'product_visible_desc': 'هذا المنتج معروض على موقعك.',
+    'product_hidden_desc': 'هذا المنتج مخفي على موقعك.',
+    'product_shown_toast': 'تم عرض المنتج على موقعك',
+    'product_hidden_toast': 'تم إخفاء المنتج عن موقعك',
 
     // Scanner
     'scanner_title': 'ماسح QR XFY',

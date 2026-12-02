@@ -73,10 +73,23 @@ class _XfyMobileAppState extends State<XfyMobileApp>
             GlobalWidgetsLocalizations.delegate,
           ],
           builder: (context, child) {
-            return Directionality(
-              textDirection:
-                  _state.isRtl ? TextDirection.rtl : TextDirection.ltr,
-              child: child ?? const SizedBox.shrink(),
+            return Actions(
+              actions: <Type, Action<Intent>>{
+                EditableTextTapUpOutsideIntent:
+                    CallbackAction<EditableTextTapUpOutsideIntent>(
+                  onInvoke: (EditableTextTapUpOutsideIntent intent) {
+                    if (intent.focusNode.hasFocus) {
+                      intent.focusNode.unfocus();
+                    }
+                    return null;
+                  },
+                ),
+              },
+              child: Directionality(
+                textDirection:
+                    _state.isRtl ? TextDirection.rtl : TextDirection.ltr,
+                child: child ?? const SizedBox.shrink(),
+              ),
             );
           },
           home: _state.isInitializing

@@ -1115,6 +1115,17 @@ class XfyApiService {
     await _patch('/produits/variants/$variantId/stock', {'stock': stock});
   }
 
+  Future<bool> updateProductVisibility(int productId, bool visible) async {
+    final res = await _patch(
+      '/produits/$productId/visibility',
+      {'visible': visible},
+    );
+    if (res is Map && res['visible'] is bool) {
+      return res['visible'] as bool;
+    }
+    return visible;
+  }
+
   /// Récupère l'image d'un produit par son nom (fallback exact Web `getImageEtSlugParNom`).
   Future<String?> getProductImageByName(String productName, int storeId) async {
     final cleanName = productName.trim();

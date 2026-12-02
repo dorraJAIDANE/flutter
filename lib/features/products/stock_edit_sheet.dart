@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import '../../core/l10n/app_l10n.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../data/models/product_model.dart';
@@ -22,15 +23,51 @@ class StockEditSheet extends StatefulWidget {
 class _StockEditSheetState extends State<StockEditSheet> {
   late int _simpleStock;
   late Map<String, int> _variantStocks;
+  late bool _visible;
+  bool _savingVisibility = false;
   bool _saving = false;
 
   @override
   void initState() {
     super.initState();
     _simpleStock = widget.product.stock ?? 0;
+    _visible = widget.product.visible;
     _variantStocks = {
       for (final v in widget.product.variants) v.id: v.stock,
     };
+  }
+
+  Future<void> _onToggleVisibility(bool value) async {
+    if (_savingVisibility) return;
+    HapticFeedback.selectionClick();
+    final previous = _visible;
+    setState(() {
+      _visible = value;
+      _savingVisibility = true;
+    });
+    try {
+      final saved =
+          await widget.state.updateProductVisibility(widget.product, value);
+      if (!mounted) return;
+      setState(() => _visible = saved);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            AppL10n.t(
+              saved ? 'product_shown_toast' : 'product_hidden_toast',
+            ),
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _visible = previous);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(backgroundColor: XfyColors.rose, content: Text('Erreur : $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _savingVisibility = false);
+    }
   }
 
   Future<void> _saveSimple() async {
@@ -118,7 +155,94 @@ class _StockEditSheetState extends State<StockEditSheet> {
               'Prix : ${XfyFormatters.formatTnd(p.price)}${p.sku != null && p.sku!.isNotEmpty ? ' • SKU: ${p.sku}' : ''}',
               style: const TextStyle(fontSize: 13, color: XfyColors.inkSecondary),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: XfyColors.canvas,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: XfyColors.border),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            Text(
+                              AppL10n.t('product_show_on_site'),
+                              style: const TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w700,
+                                color: XfyColors.ink,
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: _visible
+                                    ? XfyColors.emeraldSoft
+                                    : const Color(0xFFF1F5F9),
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                              child: Text(
+                                AppL10n.t(
+                                  _visible
+                                      ? 'product_visible'
+                                      : 'product_hidden',
+                                ),
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: _visible
+                                      ? XfyColors.emerald
+                                      : XfyColors.inkSecondary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          AppL10n.t(
+                            _visible
+                                ? 'product_visible_desc'
+                                : 'product_hidden_desc',
+                          ),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: XfyColors.inkSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_savingVisibility)
+                    const SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: XfyColors.primary,
+                      ),
+                    )
+                  else
+                    Switch(
+                      value: _visible,
+                      onChanged: _onToggleVisibility,
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
             if (!hasVariants)
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
