@@ -6,22 +6,6 @@ import '../../state/app_state.dart';
 import '../widgets/xfy_image.dart';
 import 'product_picker_sheet.dart';
 
-class _OrderItemDraft {
-  _OrderItemDraft({
-    required this.name,
-    required this.quantity,
-    required this.unitPrice,
-    this.imageUrl,
-  });
-
-  String name;
-  int quantity;
-  double unitPrice;
-  String? imageUrl;
-
-  double get lineTotal => unitPrice * quantity;
-}
-
 /// Tiroir complet d'ajout de commande multi-produits — 100 % aligné sur le Web XFY :
 /// • Catalogue avec recherche + choix de variantes + quantités +/- + plusieurs produits
 /// • Total automatique (sous-total + frais de livraison boutique) ou total manuel
@@ -53,7 +37,7 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
   final _addressCtrl = TextEditingController();
   final _commentCtrl = TextEditingController();
 
-  final List<_OrderItemDraft> _items = [];
+  final List<OrderProductLineItem> _items = [];
   bool _loadingProducts = false;
   List<String> _divisions = const [];
   List<String> _cities = const [];
@@ -178,48 +162,20 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
     _totalCtrl.text = total > 0 ? total.toStringAsFixed(2) : '';
   }
 
-  Future<void> _pickProduct({int? replaceIndex}) async {
+  Future<void> _openProductsMultiPicker() async {
     FocusScope.of(context).unfocus();
     HapticFeedback.selectionClick();
-    final picked = await showOrderProductPickerSheet(
+    final updated = await showOrderProductsMultiPickerSheet(
       context: context,
       state: widget.state,
-      currentProductName:
-          replaceIndex != null ? _items[replaceIndex].name : null,
-      title: replaceIndex != null
-          ? 'Changer le produit'
-          : 'Sélectionner un produit',
+      initialItems: _items,
+      title: 'Produits de la commande',
     );
-    if (picked == null || !mounted) return;
+    if (updated == null || !mounted) return;
     setState(() {
-      if (replaceIndex != null && replaceIndex < _items.length) {
-        final curQty = _items[replaceIndex].quantity;
-        _items[replaceIndex] = _OrderItemDraft(
-          name: picked.name,
-          quantity: curQty > 0 ? curQty : 1,
-          unitPrice: picked.unitPrice,
-          imageUrl: picked.imageUrl,
-        );
-      } else {
-        final idx = _items.indexWhere(
-          (e) =>
-              XfyFormatters.stripAccents(e.name) ==
-              XfyFormatters.stripAccents(picked.name),
-        );
-        if (idx >= 0) {
-          _items[idx].quantity++;
-          _items[idx].imageUrl ??= picked.imageUrl;
-        } else {
-          _items.add(
-            _OrderItemDraft(
-              name: picked.name,
-              quantity: 1,
-              unitPrice: picked.unitPrice,
-              imageUrl: picked.imageUrl,
-            ),
-          );
-        }
-      }
+      _items
+        ..clear()
+        ..addAll(updated);
       _recalculateTotal();
     });
   }
@@ -416,7 +372,7 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
                                   borderRadius: const BorderRadius.vertical(
                                     top: Radius.circular(14),
                                   ),
-                                  onTap: () => _pickProduct(replaceIndex: idx),
+                                  onTap: _openProductsMultiPicker,
                                   child: Padding(
                                     padding: const EdgeInsets.all(10),
                                     child: Row(
@@ -543,41 +499,49 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
                       ],
 
                       Material(
-                        color: XfyColors.surface,
+                        color: _items.isEmpty
+                            ? XfyColors.surface
+                            : XfyColors.primarySoft.withValues(alpha: 0.65),
                         borderRadius: BorderRadius.circular(14),
                         child: InkWell(
                           borderRadius: BorderRadius.circular(14),
-                          onTap: () => _pickProduct(),
+                          onTap: _openProductsMultiPicker,
                           child: Container(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 14,
-                              vertical: 14,
+                              vertical: 13,
                             ),
                             decoration: BoxDecoration(
                               borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: XfyColors.border),
+                              border: Border.all(
+                                color: _items.isEmpty
+                                    ? XfyColors.border
+                                    : XfyColors.primaryVibrant
+                                        .withValues(alpha: 0.45),
+                                width: 1.2,
+                              ),
                             ),
                             child: Row(
                               children: [
                                 Icon(
                                   _items.isEmpty
                                       ? Icons.inventory_2_outlined
-                                      : Icons.add_circle_outline_rounded,
+                                      : Icons.add_shopping_cart_rounded,
                                   size: 20,
                                   color: XfyColors.primaryVibrant,
                                 ),
-                                const SizedBox(width: 12),
+                                const SizedBox(width: 10),
                                 Expanded(
                                   child: Text(
                                     _items.isEmpty
-                                        ? 'Sélectionner un produit *'
-                                        : 'Ajouter un autre produit',
+                                        ? 'Sélectionner un ou plusieurs produits *'
+                                        : 'Ajouter un ou plusieurs autres produits',
                                     style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w800,
                                       color: _items.isEmpty
                                           ? XfyColors.inkSecondary
-                                          : XfyColors.primaryVibrant,
+                                          : XfyColors.primaryDark,
                                     ),
                                   ),
                                 ),
@@ -590,9 +554,11 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
                                     ),
                                   )
                                 else
-                                  const Icon(
+                                  Icon(
                                     Icons.keyboard_arrow_down_rounded,
-                                    color: XfyColors.inkSecondary,
+                                    color: _items.isEmpty
+                                        ? XfyColors.inkSecondary
+                                        : XfyColors.primaryVibrant,
                                   ),
                               ],
                             ),

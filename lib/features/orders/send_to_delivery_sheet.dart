@@ -7,22 +7,6 @@ import '../../state/app_state.dart';
 import '../widgets/xfy_image.dart';
 import 'product_picker_sheet.dart';
 
-class _EditableOrderProductLine {
-  _EditableOrderProductLine({
-    required this.name,
-    required this.quantity,
-    required this.unitPrice,
-    this.imageUrl,
-  });
-
-  String name;
-  int quantity;
-  double unitPrice;
-  String? imageUrl;
-
-  double get lineTotal => unitPrice * quantity;
-}
-
 /// Feuille complète pour compléter les champs manquants d'une commande
 /// (Nom, Téléphone, Gouvernorat/Ville/Zone officiels XFY, Adresse, Produit, Total, Échange)
 /// puis enregistrer et expédier directement à la société de livraison choisie.
@@ -56,7 +40,7 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
   late final TextEditingController _zoneTextCtrl;
   late final TextEditingController _commentCtrl;
 
-  final List<_EditableOrderProductLine> _productLines = [];
+  final List<OrderProductLineItem> _productLines = [];
   bool _productsModified = false;
   bool _loadingProducts = false;
 
@@ -135,7 +119,7 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
         unitPrice = _resolveCatalogPriceForLine(cleanedName) ?? 0;
       }
       _productLines.add(
-        _EditableOrderProductLine(
+        OrderProductLineItem(
           name: cleanedName,
           quantity: item.quantity > 0 ? item.quantity : 1,
           unitPrice: unitPrice,
@@ -205,49 +189,21 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
     }
   }
 
-  Future<void> _pickProduct({int? replaceIndex}) async {
+  Future<void> _openProductsMultiPicker() async {
     FocusScope.of(context).unfocus();
     HapticFeedback.selectionClick();
-    final picked = await showOrderProductPickerSheet(
+    final updated = await showOrderProductsMultiPickerSheet(
       context: context,
       state: widget.state,
-      currentProductName:
-          replaceIndex != null ? _productLines[replaceIndex].name : null,
-      title: replaceIndex != null
-          ? 'Changer le produit'
-          : 'Sélectionner un produit',
+      initialItems: _productLines,
+      title: 'Produits de la commande',
     );
-    if (picked == null || !mounted) return;
+    if (updated == null || !mounted) return;
     setState(() {
       _productsModified = true;
-      if (replaceIndex != null && replaceIndex < _productLines.length) {
-        final curQty = _productLines[replaceIndex].quantity;
-        _productLines[replaceIndex] = _EditableOrderProductLine(
-          name: picked.name,
-          quantity: curQty > 0 ? curQty : 1,
-          unitPrice: picked.unitPrice,
-          imageUrl: picked.imageUrl,
-        );
-      } else {
-        final existingIdx = _productLines.indexWhere(
-          (l) =>
-              XfyFormatters.stripAccents(l.name) ==
-              XfyFormatters.stripAccents(picked.name),
-        );
-        if (existingIdx >= 0) {
-          _productLines[existingIdx].quantity++;
-          _productLines[existingIdx].imageUrl ??= picked.imageUrl;
-        } else {
-          _productLines.add(
-            _EditableOrderProductLine(
-              name: picked.name,
-              quantity: 1,
-              unitPrice: picked.unitPrice,
-              imageUrl: picked.imageUrl,
-            ),
-          );
-        }
-      }
+      _productLines
+        ..clear()
+        ..addAll(updated);
       _recalculateTotalFromProducts();
     });
   }
@@ -407,9 +363,7 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
         ? '1'
         : _productLines.map((e) => '${e.quantity}').join('; ');
     final prixStr = _productsModified && _productLines.isNotEmpty
-        ? _productLines
-            .map((e) => '${e.unitPrice.toStringAsFixed(2)} DT')
-            .join('; ')
+        ? _productLines.map((e) => e.unitPrice.toStringAsFixed(2)).join('; ')
         : widget.order.prix;
 
     return widget.order.copyWith(
@@ -946,7 +900,7 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                         ),
                       ),
                       const SizedBox(height: 8),
-                      FormField<List<_EditableOrderProductLine>>(
+                      FormField<List<OrderProductLineItem>>(
                         initialValue: _productLines,
                         validator: (_) => _productLines.isEmpty
                             ? 'Veuillez sélectionner au moins un produit'
@@ -955,67 +909,7 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                           return Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              if (_productLines.isEmpty)
-                                Material(
-                                  color: XfyColors.surface,
-                                  borderRadius: BorderRadius.circular(14),
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(14),
-                                    onTap: () async {
-                                      await _pickProduct();
-                                      field.didChange(List.of(_productLines));
-                                    },
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 14,
-                                        vertical: 14,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        borderRadius: BorderRadius.circular(14),
-                                        border: Border.all(
-                                          color: field.hasError
-                                              ? XfyColors.rose
-                                              : XfyColors.border,
-                                          width: field.hasError ? 1.5 : 1,
-                                        ),
-                                      ),
-                                      child: Row(
-                                        children: [
-                                          const Icon(
-                                            Icons.inventory_2_outlined,
-                                            size: 20,
-                                            color: XfyColors.inkSecondary,
-                                          ),
-                                          const SizedBox(width: 12),
-                                          const Expanded(
-                                            child: Text(
-                                              'Sélectionner un produit *',
-                                              style: TextStyle(
-                                                fontSize: 14.5,
-                                                color: XfyColors.inkSecondary,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                          ),
-                                          if (_loadingProducts)
-                                            const SizedBox(
-                                              width: 18,
-                                              height: 18,
-                                              child: CircularProgressIndicator(
-                                                strokeWidth: 2,
-                                              ),
-                                            )
-                                          else
-                                            const Icon(
-                                              Icons.keyboard_arrow_down_rounded,
-                                              color: XfyColors.inkSecondary,
-                                            ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                )
-                              else ...[
+                              if (_productLines.isNotEmpty) ...[
                                 ..._productLines.asMap().entries.map((entry) {
                                   final idx = entry.key;
                                   final line = entry.value;
@@ -1037,8 +931,12 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                                               const BorderRadius.vertical(
                                             top: Radius.circular(14),
                                           ),
-                                          onTap: () =>
-                                              _pickProduct(replaceIndex: idx),
+                                          onTap: () async {
+                                            await _openProductsMultiPicker();
+                                            field.didChange(
+                                              List.of(_productLines),
+                                            );
+                                          },
                                           child: Padding(
                                             padding: const EdgeInsets.all(10),
                                             child: Row(
@@ -1088,8 +986,11 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                                                       const SizedBox(height: 2),
                                                       Text(
                                                         line.unitPrice > 0
-                                                            ? '${XfyFormatters.formatTnd(line.unitPrice)} • Changer'
-                                                            : 'Appuyer pour choisir un produit',
+                                                            ? XfyFormatters
+                                                                .formatTnd(
+                                                                line.unitPrice,
+                                                              )
+                                                            : 'Appuyer pour modifier',
                                                         style: const TextStyle(
                                                           fontSize: 11.5,
                                                           color: XfyColors
@@ -1190,28 +1091,28 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                                                         .primaryVibrant,
                                                   ),
                                                 ),
-                                              if (_productLines.length > 1)
-                                                IconButton(
-                                                  visualDensity:
-                                                      VisualDensity.compact,
-                                                  tooltip: 'Retirer',
-                                                  onPressed: () {
-                                                    HapticFeedback
-                                                        .selectionClick();
-                                                    setState(() {
-                                                      _productLines
-                                                          .removeAt(idx);
-                                                      _productsModified = true;
-                                                      _recalculateTotalFromProducts();
-                                                    });
-                                                  },
-                                                  icon: const Icon(
-                                                    Icons
-                                                        .delete_outline_rounded,
-                                                    size: 19,
-                                                    color: XfyColors.rose,
-                                                  ),
+                                              IconButton(
+                                                visualDensity:
+                                                    VisualDensity.compact,
+                                                tooltip: 'Retirer',
+                                                onPressed: () {
+                                                  HapticFeedback
+                                                      .selectionClick();
+                                                  setState(() {
+                                                    _productLines.removeAt(idx);
+                                                    _productsModified = true;
+                                                    _recalculateTotalFromProducts();
+                                                  });
+                                                  field.didChange(
+                                                    List.of(_productLines),
+                                                  );
+                                                },
+                                                icon: const Icon(
+                                                  Icons.delete_outline_rounded,
+                                                  size: 19,
+                                                  color: XfyColors.rose,
                                                 ),
+                                              ),
                                             ],
                                           ),
                                         ),
@@ -1219,31 +1120,81 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                                     ),
                                   );
                                 }),
-                                Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: TextButton.icon(
-                                    style: TextButton.styleFrom(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 4,
-                                      ),
-                                      visualDensity: VisualDensity.compact,
+                              ],
+                              Material(
+                                color: _productLines.isEmpty
+                                    ? XfyColors.surface
+                                    : XfyColors.primarySoft
+                                        .withValues(alpha: 0.65),
+                                borderRadius: BorderRadius.circular(14),
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(14),
+                                  onTap: () async {
+                                    await _openProductsMultiPicker();
+                                    field.didChange(List.of(_productLines));
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 13,
                                     ),
-                                    onPressed: () => _pickProduct(),
-                                    icon: const Icon(
-                                      Icons.add_circle_outline_rounded,
-                                      size: 18,
-                                    ),
-                                    label: const Text(
-                                      'Ajouter un autre produit',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 12.5,
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(
+                                        color: field.hasError
+                                            ? XfyColors.rose
+                                            : _productLines.isEmpty
+                                                ? XfyColors.border
+                                                : XfyColors.primaryVibrant
+                                                    .withValues(alpha: 0.45),
+                                        width: field.hasError ? 1.5 : 1.2,
                                       ),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          _productLines.isEmpty
+                                              ? Icons.inventory_2_outlined
+                                              : Icons
+                                                  .add_shopping_cart_rounded,
+                                          size: 20,
+                                          color: XfyColors.primaryVibrant,
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            _productLines.isEmpty
+                                                ? 'Sélectionner un ou plusieurs produits *'
+                                                : 'Ajouter un ou plusieurs autres produits',
+                                            style: TextStyle(
+                                              fontSize: 13.5,
+                                              color: _productLines.isEmpty
+                                                  ? XfyColors.inkSecondary
+                                                  : XfyColors.primaryDark,
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                          ),
+                                        ),
+                                        if (_loadingProducts)
+                                          const SizedBox(
+                                            width: 18,
+                                            height: 18,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        else
+                                          Icon(
+                                            Icons.keyboard_arrow_down_rounded,
+                                            color: _productLines.isEmpty
+                                                ? XfyColors.inkSecondary
+                                                : XfyColors.primaryVibrant,
+                                          ),
+                                      ],
                                     ),
                                   ),
                                 ),
-                              ],
+                              ),
                               if (field.hasError)
                                 Padding(
                                   padding: const EdgeInsets.only(
