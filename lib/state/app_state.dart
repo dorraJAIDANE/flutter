@@ -1062,7 +1062,7 @@ class AppState extends ChangeNotifier {
   ) async {
     int count = 0;
     for (final order in targets) {
-      if (order.normalizedStatus == 'retournee') continue;
+      if (!order.isStatusOptionAllowed(newStatus)) continue;
       final saved = await api.updateOrder(order, newStatus: newStatus);
       _replaceOrderInLists(saved);
       count++;
@@ -1072,10 +1072,11 @@ class AppState extends ChangeNotifier {
     return count;
   }
 
-  /// Supprime plusieurs commandes sélectionnées en masse.
+  /// Supprime plusieurs commandes sélectionnées en masse (ignore celles déjà expédiées).
   Future<int> bulkDeleteOrders(List<OrderModel> targets) async {
     int count = 0;
     for (final order in targets) {
+      if (order.hasBordereau) continue;
       await api.deleteOrder(order.id);
       orders.removeWhere((o) => o.id == order.id);
       recentOrders.removeWhere((o) => o.id == order.id);
@@ -1269,6 +1270,11 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> deleteOrder(OrderModel order) async {
+    if (order.hasBordereau) {
+      throw ApiException(
+        'Impossible de supprimer une commande déjà envoyée à la société de livraison.',
+      );
+    }
     await api.deleteOrder(order.id);
     orders.removeWhere((o) => o.id == order.id);
     recentOrders.removeWhere((o) => o.id == order.id);
@@ -1284,6 +1290,12 @@ class AppState extends ChangeNotifier {
 
   /// Enregistre les champs modifiés d'une commande (`PUT /commande/orders/{id}`).
   Future<OrderModel> updateOrderDetails(OrderModel updatedOrder) async {
+    if (updatedOrder.isLockedForEdit) {
+      throw ApiException(
+        updatedOrder.editLockReason ??
+            'Cette commande ne peut plus être modifiée.',
+      );
+    }
     final saved = await api.updateOrderFields(updatedOrder);
     _replaceOrderInLists(saved);
     notifyListeners();
@@ -1295,8 +1307,15 @@ class AppState extends ChangeNotifier {
     OrderModel editedOrder,
     String carrier,
   ) async {
-    // 1. Sauvegarder les champs complétés en base avant l'expédition (comme Web)
-    final savedOrder = await api.updateOrderFields(editedOrder);
+    if (editedOrder.hasBordereau) {
+      throw ApiException(
+        'Cette commande existe déjà chez la société de livraison.',
+      );
+    }
+    // 1. Sauvegarder les champs complétés en base avant l'expédition (seulement si modifiable)
+    final savedOrder = editedOrder.isLockedForEdit
+        ? editedOrder
+        : await api.updateOrderFields(editedOrder);
     _replaceOrderInLists(savedOrder);
 
     // 2. Envoyer à la société de livraison

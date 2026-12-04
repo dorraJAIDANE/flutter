@@ -329,12 +329,27 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
   Future<void> _confirmBulkDelete(List<OrderModel> selected) async {
     if (selected.isEmpty) return;
+    final deletable = selected.where((o) => !o.hasBordereau).toList();
+    final skippedShipped = selected.length - deletable.length;
+    if (deletable.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: XfyColors.amber,
+          content: Text(
+            'Impossible de supprimer : ces commandes sont déjà envoyées à la société de livraison.',
+          ),
+        ),
+      );
+      return;
+    }
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('Supprimer ${selected.length} commande(s) ?'),
-        content: const Text(
-          'Cette action est définitive. Voulez-vous vraiment supprimer toutes les commandes sélectionnées ?',
+        title: Text('Supprimer ${deletable.length} commande(s) ?'),
+        content: Text(
+          skippedShipped > 0
+              ? 'Cette action est définitive. $skippedShipped commande(s) déjà envoyée(s) à la société de livraison seront ignorées.'
+              : 'Cette action est définitive. Voulez-vous vraiment supprimer toutes les commandes sélectionnées ?',
         ),
         actions: [
           TextButton(
@@ -351,7 +366,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
     );
     if (ok != true || !mounted) return;
     try {
-      final deleted = await widget.state.bulkDeleteOrders(selected);
+      final deleted = await widget.state.bulkDeleteOrders(deletable);
       if (!mounted) return;
       _clearSelection();
       ScaffoldMessenger.of(context).showSnackBar(
@@ -370,11 +385,11 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
   Future<void> _quickChangeStatus(OrderModel order) async {
     HapticFeedback.selectionClick();
-    if (order.normalizedStatus == 'retournee') {
+    if (order.isStatusChangeLocked) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Le statut d\'une commande Retournée ne peut pas être modifié.',
+            'Le statut de cette commande est verrouillé (Retournée, Annulée ou En Entrepôt).',
           ),
         ),
       );
@@ -420,44 +435,54 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 const SizedBox(height: 14),
                 ...XfyFormatters.selectableStatuses.map((meta) {
                   final active = order.normalizedStatus == meta.key;
+                  final allowed = order.isStatusOptionAllowed(meta.key);
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 8),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(14),
-                      onTap: () => Navigator.pop(ctx, meta.key),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 12,
-                        ),
-                        decoration: BoxDecoration(
-                          color: active ? meta.bgColor : XfyColors.canvas,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: active ? meta.color : XfyColors.border,
-                            width: active ? 1.5 : 1,
+                    child: Opacity(
+                      opacity: allowed ? 1.0 : 0.35,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: allowed ? () => Navigator.pop(ctx, meta.key) : null,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
                           ),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(meta.icon, color: meta.color, size: 20),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Text(
-                                meta.label,
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  color: active ? meta.color : XfyColors.ink,
+                          decoration: BoxDecoration(
+                            color: active ? meta.bgColor : XfyColors.canvas,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: active ? meta.color : XfyColors.border,
+                              width: active ? 1.5 : 1,
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(meta.icon, color: meta.color, size: 20),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  meta.label,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    color: active ? meta.color : XfyColors.ink,
+                                  ),
                                 ),
                               ),
-                            ),
-                            if (active)
-                              Icon(
-                                Icons.check_rounded,
-                                color: meta.color,
-                                size: 20,
-                              ),
-                          ],
+                              if (active)
+                                Icon(
+                                  Icons.check_rounded,
+                                  color: meta.color,
+                                  size: 20,
+                                )
+                              else if (!allowed)
+                                const Icon(
+                                  Icons.lock_outline_rounded,
+                                  color: XfyColors.inkMuted,
+                                  size: 16,
+                                ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -900,12 +925,22 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     label: 'Échange',
                     color: const Color(0xFFD97706),
                     onTap: () async {
-                      final changed = await showExchangeActionsSheet(
+                      final res = await showExchangeActionsSheet(
                         context,
                         widget.state,
                         selectedOrders,
                       );
-                      if (changed && mounted) _clearSelection();
+                      if (res.changed && mounted) _clearSelection();
+                      if (res.createdExchange != null && context.mounted) {
+                        showModalBottomSheet(
+                          context: context,
+                          isScrollControlled: true,
+                          builder: (_) => OrderDetailSheet(
+                            state: widget.state,
+                            order: res.createdExchange!,
+                          ),
+                        );
+                      }
                     },
                   ),
                   _WebActionButton(
@@ -1445,7 +1480,7 @@ class _OrderCard extends StatelessWidget {
                             ),
                           ),
                         ),
-                        if (order.exchange) ...[
+                        if (order.isExchangeOrder) ...[
                           Container(
                             margin: const EdgeInsets.only(right: 6),
                             padding: const EdgeInsets.symmetric(

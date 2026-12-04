@@ -117,6 +117,19 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
 
   Future<void> _updateStatus(String newStatus) async {
     if (_isSaving || newStatus == _order.normalizedStatus) return;
+    if (!_order.isStatusOptionAllowed(newStatus)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: XfyColors.amber,
+          content: Text(
+            _order.hasBordereau
+                ? 'Impossible de repasser une commande déjà expédiée en « ${XfyFormatters.statusMeta(newStatus).label} ».'
+                : 'Le statut de cette commande est verrouillé.',
+          ),
+        ),
+      );
+      return;
+    }
     HapticFeedback.selectionClick();
 
     // Exact Web confirmation lors du passage à Encaissée (compte comme livrée dans les stats)
@@ -208,6 +221,7 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
   }
 
   Future<void> _saveComment() async {
+    if (_order.isClientAndAddressLocked) return;
     setState(() => _isSaving = true);
     try {
       final updated = await widget.state.updateOrderStatus(
@@ -235,6 +249,29 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
     required bool dispatchMode,
     String? initialCarrier,
   }) async {
+    if (dispatchMode && _order.hasBordereau) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: XfyColors.amber,
+          content: Text(
+            'Cette commande existe déjà chez la société de livraison.',
+          ),
+        ),
+      );
+      return;
+    }
+    if (!dispatchMode && _order.isLockedForEdit) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: XfyColors.amber,
+          content: Text(
+            _order.editLockReason ??
+                'Cette commande ne peut plus être modifiée.',
+          ),
+        ),
+      );
+      return;
+    }
     HapticFeedback.selectionClick();
     final result =
         await showModalBottomSheet<({OrderModel order, String message})>(
@@ -384,16 +421,19 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
                     StatusBadge(
                       status: _order.normalizedStatus,
                     ),
-                    IconButton(
-                      tooltip: 'Modifier',
-                      onPressed: () =>
-                          _openDeliveryOrEditSheet(dispatchMode: false),
-                      icon: const Icon(
-                        Icons.edit_outlined,
-                        size: 21,
-                        color: XfyColors.primaryVibrant,
+                    if (!_order.isLockedForEdit)
+                      IconButton(
+                        tooltip: _order.isExchangeOrder
+                            ? 'Modifier produit / total'
+                            : 'Modifier',
+                        onPressed: () =>
+                            _openDeliveryOrEditSheet(dispatchMode: false),
+                        icon: const Icon(
+                          Icons.edit_outlined,
+                          size: 21,
+                          color: XfyColors.primaryVibrant,
+                        ),
                       ),
-                    ),
                     IconButton(
                       onPressed: () => Navigator.pop(context),
                       icon: const Icon(Icons.close_rounded),
@@ -788,15 +828,26 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
                         ),
                         _DetailToolChip(
                           icon: Icons.swap_horiz_rounded,
-                          label: _order.exchange ? 'Échange ✓' : 'Échange',
+                          label: _order.isExchangeOrder
+                              ? 'Échange ✓'
+                              : 'Marquer Échange',
                           color: const Color(0xFFD97706),
                           onTap: () async {
-                            final changed = await showExchangeActionsSheet(
+                            final res = await showExchangeActionsSheet(
                               context,
                               widget.state,
                               [_order],
                             );
-                            if (changed) _syncOrderFromState();
+                            if (!mounted) return;
+                            if (res.createdExchange != null) {
+                              setState(() {
+                                _order = res.createdExchange!;
+                                _commentCtrl.text = _order.commentaire ?? '';
+                              });
+                              _resolveProductImages();
+                            } else if (res.changed) {
+                              _syncOrderFromState();
+                            }
                           },
                         ),
                         _DetailToolChip(
@@ -938,9 +989,88 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
                     // 5. Details Card
                     _DetailSection(
                       title: 'Détails & Livraison',
-                      onEdit: () =>
-                          _openDeliveryOrEditSheet(dispatchMode: false),
+                      onEdit: _order.isLockedForEdit
+                          ? null
+                          : () => _openDeliveryOrEditSheet(dispatchMode: false),
+                      editLabel: _order.isExchangeOrder
+                          ? 'Modifier produit / total'
+                          : 'Modifier',
+                      lockedBadge: _order.isLockedForEdit
+                          ? (_order.hasBordereau
+                              ? 'Expédiée • Verrouillée'
+                              : 'Verrouillée')
+                          : null,
                       children: [
+                        if (_order.hasBordereau)
+                          Container(
+                            width: double.infinity,
+                            margin: const EdgeInsets.only(bottom: 10),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: XfyColors.canvas,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: XfyColors.border),
+                            ),
+                            child: const Row(
+                              children: [
+                                Icon(
+                                  Icons.lock_outline_rounded,
+                                  size: 15,
+                                  color: XfyColors.inkSecondary,
+                                ),
+                                SizedBox(width: 7),
+                                Expanded(
+                                  child: Text(
+                                    'Déjà envoyée à la société de livraison — modification verrouillée comme sur le Web.',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: XfyColors.inkSecondary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          )
+                        else if (_order.isExchangeOrder)
+                          Container(
+                            width: double.infinity,
+                            margin: const EdgeInsets.only(bottom: 10),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: XfyColors.amberSoft,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: XfyColors.amber.withValues(alpha: 0.4),
+                              ),
+                            ),
+                            child: const Row(
+                              children: [
+                                Icon(
+                                  Icons.swap_horiz_rounded,
+                                  size: 16,
+                                  color: Color(0xFFB45309),
+                                ),
+                                SizedBox(width: 7),
+                                Expanded(
+                                  child: Text(
+                                    'Commande d\'Échange : client et adresse verrouillés ; seuls les produits, quantités et le total COD sont modifiables.',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF92400E),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         _DetailRow(
                           label: 'Produit(s)',
                           value: _order.produit ?? 'Non renseigné',
@@ -1022,50 +1152,97 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
                       ),
                     ),
                     const SizedBox(height: 10),
-                    if (_order.normalizedStatus == 'retournee')
-                      const StatusBadge(status: 'retournee')
-                    else
+                    if (_order.isStatusChangeLocked) ...[
+                      Row(
+                        children: [
+                          StatusBadge(
+                            status: _order.isCancelledLikeWeb
+                                ? 'annulee'
+                                : _order.normalizedStatus,
+                          ),
+                          const SizedBox(width: 10),
+                          const Expanded(
+                            child: Text(
+                              'Statut verrouillé comme sur le Web.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: XfyColors.inkSecondary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ] else ...[
                       Wrap(
                         spacing: 8,
                         runSpacing: 8,
                         children: XfyFormatters.selectableStatuses.map((meta) {
                           final active = _order.normalizedStatus == meta.key;
-                          return ChoiceChip(
-                            selected: active,
-                            showCheckmark: false,
-                            avatar: Icon(
-                              meta.icon,
-                              size: 16,
-                              color: active ? Colors.white : meta.color,
+                          final allowed = _order.isStatusOptionAllowed(meta.key);
+                          return Opacity(
+                            opacity: allowed ? 1.0 : 0.35,
+                            child: ChoiceChip(
+                              selected: active,
+                              showCheckmark: false,
+                              avatar: Icon(
+                                meta.icon,
+                                size: 16,
+                                color: active ? Colors.white : meta.color,
+                              ),
+                              label: Text(meta.label),
+                              selectedColor: meta.color,
+                              backgroundColor: meta.bgColor,
+                              side: BorderSide(
+                                color:
+                                    active ? meta.color : Colors.transparent,
+                              ),
+                              labelStyle: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: active ? Colors.white : meta.color,
+                              ),
+                              onSelected: (_isSaving || !allowed)
+                                  ? null
+                                  : (_) => _updateStatus(meta.key),
                             ),
-                            label: Text(meta.label),
-                            selectedColor: meta.color,
-                            backgroundColor: meta.bgColor,
-                            side: BorderSide(
-                              color: active ? meta.color : Colors.transparent,
-                            ),
-                            labelStyle: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
-                              color: active ? Colors.white : meta.color,
-                            ),
-                            onSelected: _isSaving
-                                ? null
-                                : (_) => _updateStatus(meta.key),
                           );
                         }).toList(),
                       ),
+                      if (_order.hasBordereau) ...[
+                        const SizedBox(height: 6),
+                        const Text(
+                          'Commande expédiée : retour en « En cours » ou « Pas de réponse » désactivé.',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: XfyColors.inkSecondary,
+                          ),
+                        ),
+                      ],
+                    ],
 
                     const SizedBox(height: 20),
 
                     // 7. Comment / Note
-                    const Text(
-                      'Note interne / Commentaire',
-                      style: TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w800,
-                        color: XfyColors.ink,
-                      ),
+                    Row(
+                      children: [
+                        const Text(
+                          'Note interne / Commentaire',
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w800,
+                            color: XfyColors.ink,
+                          ),
+                        ),
+                        if (_order.isClientAndAddressLocked) ...[
+                          const SizedBox(width: 6),
+                          const Icon(
+                            Icons.lock_outline_rounded,
+                            size: 15,
+                            color: XfyColors.inkMuted,
+                          ),
+                        ],
+                      ],
                     ),
                     const SizedBox(height: 8),
                     Row(
@@ -1073,11 +1250,13 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
                         Expanded(
                           child: TextField(
                             controller: _commentCtrl,
+                            enabled: !_order.isClientAndAddressLocked,
                             maxLines: 2,
                             minLines: 1,
-                            decoration: const InputDecoration(
-                              hintText:
-                                  'Ajouter une note (ex: rappeler à 14h)...',
+                            decoration: InputDecoration(
+                              hintText: _order.isClientAndAddressLocked
+                                  ? 'Commentaire verrouillé'
+                                  : 'Ajouter une note (ex: rappeler à 14h)...',
                             ),
                           ),
                         ),
@@ -1088,23 +1267,29 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
                             foregroundColor: Colors.white,
                             fixedSize: const Size(48, 48),
                           ),
-                          onPressed: _isSaving ? null : _saveComment,
+                          onPressed:
+                              (_isSaving || _order.isClientAndAddressLocked)
+                                  ? null
+                                  : _saveComment,
                           icon: const Icon(Icons.check_rounded),
                         ),
                       ],
                     ),
 
-                    const SizedBox(height: 24),
-                    TextButton.icon(
-                      style:
-                          TextButton.styleFrom(foregroundColor: XfyColors.rose),
-                      onPressed: _confirmDelete,
-                      icon: const Icon(Icons.delete_outline_rounded, size: 19),
-                      label: const Text(
-                        'Supprimer cette commande',
-                        style: TextStyle(fontWeight: FontWeight.w700),
+                    if (!_order.hasBordereau) ...[
+                      const SizedBox(height: 24),
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          foregroundColor: XfyColors.rose,
+                        ),
+                        onPressed: _confirmDelete,
+                        icon: const Icon(Icons.delete_outline_rounded, size: 19),
+                        label: const Text(
+                          'Supprimer cette commande',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ),
@@ -1225,11 +1410,15 @@ class _DetailSection extends StatelessWidget {
     required this.title,
     required this.children,
     this.onEdit,
+    this.editLabel = 'Modifier',
+    this.lockedBadge,
   });
 
   final String title;
   final List<Widget> children;
   final VoidCallback? onEdit;
+  final String editLabel;
+  final String? lockedBadge;
 
   @override
   Widget build(BuildContext context) {
@@ -1263,9 +1452,43 @@ class _DetailSection extends StatelessWidget {
                   ),
                   onPressed: onEdit,
                   icon: const Icon(Icons.edit_outlined, size: 15),
-                  label: const Text(
-                    'Modifier',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  label: Text(
+                    editLabel,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                )
+              else if (lockedBadge != null)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: XfyColors.canvas,
+                    borderRadius: BorderRadius.circular(99),
+                    border: Border.all(color: XfyColors.border),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.lock_outline_rounded,
+                        size: 12,
+                        color: XfyColors.inkSecondary,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        lockedBadge!,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: XfyColors.inkSecondary,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
             ],

@@ -623,4 +623,86 @@ void main() {
       'https://xfy.tn/api/commande/navex/bordereau/NV99',
     );
   });
+
+  test('OrderModel matches exact Web edit locking and Exchange rules', () {
+    // 1. Commande en_cours sans bordereau : tout est modifiable
+    final editable = OrderModel.fromJson({
+      'id': 401,
+      'nom': 'Youssef',
+      'phoneNumber': '92112233',
+      'status': 'en_cours',
+      'produit': 'Montre Pro',
+      'quantite': '1',
+      'total': 95,
+      'gouvernorat': 'Tunis',
+      'ville': 'Ariana',
+      'adresse': 'Rue de la Liberté',
+    });
+    expect(editable.isLockedForEdit, isFalse);
+    expect(editable.isClientAndAddressLocked, isFalse);
+    expect(editable.isStatusChangeLocked, isFalse);
+    expect(editable.isStatusOptionAllowed('en_cours'), isTrue);
+    expect(editable.isStatusOptionAllowed('pas_de_reponse'), isTrue);
+    expect(editable.canDispatchToCarrier, isTrue);
+
+    // 2. Commande envoyée à la société de livraison (numeroBordereau présent) :
+    // modification bloquée + retour en_cours / pas_de_reponse bloqué
+    final shipped = editable.copyWith(
+      status: 'confirmee',
+      numeroBordereau: 'FD-778899',
+      deliveryCompany: 'first',
+      statutIntigo: 'En attente',
+    );
+    expect(shipped.hasBordereau, isTrue);
+    expect(shipped.isLockedForEdit, isTrue);
+    expect(shipped.isClientAndAddressLocked, isTrue);
+    expect(shipped.canDispatchToCarrier, isFalse);
+    expect(shipped.isStatusChangeLocked, isFalse);
+    expect(shipped.isStatusOptionAllowed('en_cours'), isFalse);
+    expect(shipped.isStatusOptionAllowed('pas_de_reponse'), isFalse);
+    expect(shipped.isStatusOptionAllowed('confirmee'), isTrue);
+    expect(shipped.isStatusOptionAllowed('traitee'), isTrue);
+    expect(shipped.isStatusOptionAllowed('encaissee'), isTrue);
+    expect(shipped.isStatusOptionAllowed('annulee'), isTrue);
+
+    // 3. Traitée + En Entrepôt ou Annulée : statut entièrement verrouillé
+    final inWarehouse = shipped.copyWith(
+      status: 'traitee',
+      statutIntigo: 'En Entrepôt',
+    );
+    expect(inWarehouse.isStatusChangeLocked, isTrue);
+    expect(inWarehouse.isStatusOptionAllowed('encaissee'), isFalse);
+
+    final carrierCancelled = shipped.copyWith(statutIntigo: 'Annulation');
+    expect(carrierCancelled.isCancelledLikeWeb, isTrue);
+    expect(carrierCancelled.isStatusChangeLocked, isTrue);
+    expect(carrierCancelled.isLockedForEdit, isTrue);
+
+    // 4. Commande d'Échange non encore expédiée : client/adresse/commentaire verrouillés,
+    // produits/quantité/total (même 0 DT) modifiables comme sur le Web
+    final exchangeOrder = OrderModel.fromJson({
+      'id': 402,
+      'nom': 'Youssef',
+      'phoneNumber': '92112233',
+      'status': 'en_cours',
+      'produit': 'Montre Pro',
+      'quantite': '1',
+      'total': 0,
+      'exchange': true,
+      'oldBordereau': 'FD-778899',
+    });
+    expect(exchangeOrder.isExchangeOrder, isTrue);
+    expect(exchangeOrder.isLockedForEdit, isFalse);
+    expect(exchangeOrder.isClientAndAddressLocked, isTrue);
+    expect(exchangeOrder.missingDeliveryFields, isEmpty);
+    expect(exchangeOrder.canDispatchToCarrier, isTrue);
+
+    // 5. Une fois l'échange envoyé au transporteur : tout est verrouillé
+    final shippedExchange = exchangeOrder.copyWith(
+      status: 'confirmee',
+      numeroBordereau: 'FD-990011',
+    );
+    expect(shippedExchange.isLockedForEdit, isTrue);
+    expect(shippedExchange.canDispatchToCarrier, isFalse);
+  });
 }

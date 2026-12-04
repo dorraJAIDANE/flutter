@@ -214,8 +214,86 @@ class OrderModel {
     }
   }
 
+  /// Vrai si la commande est un échange (flag `exchange` ou `oldBordereau` renseigné,
+  /// exact Web `isExch`).
+  bool get isExchangeOrder =>
+      exchange ||
+      (oldBordereau != null &&
+          oldBordereau!.trim().isNotEmpty &&
+          oldBordereau!.trim().toUpperCase() != 'N/A');
+
+  /// Exact Web `isOrderCancelled(order)` (`order-list.component.ts`).
+  bool get isCancelledLikeWeb {
+    if (normalizedStatus == 'annulee') return true;
+    final carrier = (statutIntigo ?? '').toLowerCase().trim();
+    return carrier == 'annulation' ||
+        carrier == 'annulé (pickup)' ||
+        carrier == 'annule (pickup)' ||
+        carrier == 'annulé' ||
+        carrier == 'annule' ||
+        carrier == 'supprimé' ||
+        carrier == 'supprime';
+  }
+
+  /// Exact Web verrouillage modification (`order-list.component.html`) :
+  /// dès que la commande est envoyée à la société de livraison (`hasBordereau`)
+  /// ou passée à un statut verrouillé (`confirmee`, `traitee`, `encaissee`,
+  /// `annulee`, `retournee`), on ne peut plus modifier ses champs.
+  bool get isLockedForEdit {
+    if (hasBordereau) return true;
+    if (isCancelledLikeWeb) return true;
+    final st = normalizedStatus;
+    return st == 'confirmee' ||
+        st == 'traitee' ||
+        st == 'encaissee' ||
+        st == 'annulee' ||
+        st == 'retournee';
+  }
+
+  /// Exact Web : sur une commande d'Échange (`order.exchange`), les coordonnées
+  /// client, l'adresse et le commentaire sont verrouillés ; seuls Produit(s),
+  /// Quantité et Total restent modifiables tant qu'elle n'est pas encore expédiée.
+  bool get isClientAndAddressLocked => isLockedForEdit || isExchangeOrder;
+
+  /// Exact Web verrouillage complet du sélecteur de statut (`order-list.component.html:968`).
+  bool get isStatusChangeLocked {
+    if (normalizedStatus == 'retournee') return true;
+    if (isCancelledLikeWeb) return true;
+    final carrier = (statutIntigo ?? '').trim().toLowerCase();
+    if (normalizedStatus == 'traitee' &&
+        (carrier == 'en entrepôt' || carrier == 'en entrepot')) {
+      return true;
+    }
+    return false;
+  }
+
+  /// Exact Web options autorisées dans le sélecteur de statut (`order-list.component.html:982`) :
+  /// si la commande a un bordereau (envoyée au transporteur), impossible de
+  /// revenir à `en_cours` ou `pas_de_reponse`.
+  bool isStatusOptionAllowed(String statusKey) {
+    if (isStatusChangeLocked) return false;
+    if (hasBordereau) {
+      return statusKey == 'confirmee' ||
+          statusKey == 'traitee' ||
+          statusKey == 'encaissee' ||
+          statusKey == 'annulee';
+    }
+    return true;
+  }
+
+  /// Raison lisible du verrouillage d'édition.
+  String? get editLockReason {
+    if (hasBordereau) {
+      return 'Commande envoyée à la société de livraison ($numeroBordereau) : modification bloquée comme sur le Web.';
+    }
+    if (isLockedForEdit) {
+      return 'Commande au statut « ${XfyFormatters.statusMeta(normalizedStatus).label} » : modification bloquée comme sur le Web.';
+    }
+    return null;
+  }
+
   bool get canDispatchToCarrier =>
-      !hasBordereau && !isCancelled && !isDelivered;
+      !hasBordereau && !isCancelledLikeWeb && !isDelivered && !isReturned;
 
   /// Liste lisible des champs manquants avant envoi à une société de livraison.
   List<String> get missingDeliveryFields {
@@ -227,7 +305,7 @@ class OrderModel {
     if (digits.length < 8) {
       missing.add('Téléphone (8 chiffres)');
     }
-    if (!exchange) {
+    if (!isExchangeOrder) {
       if (gouvernorat == null ||
           gouvernorat!.trim().isEmpty ||
           gouvernorat!.trim().toLowerCase() == 'non spécifié') {
@@ -249,7 +327,7 @@ class OrderModel {
         produit!.trim().toLowerCase() == 'non spécifié') {
       missing.add('Produit');
     }
-    if (effectiveTotal <= 0) {
+    if (!isExchangeOrder && effectiveTotal <= 0) {
       missing.add('Total (DT)');
     }
     return missing;
@@ -710,8 +788,13 @@ class OrderModel {
     }
 
     final isExchange = json['exchange'] == true ||
+        json['exchange'] == 'true' ||
+        json['exchange'] == 1 ||
         json['isExchange'] == true ||
-        json['is_exchange'] == true;
+        json['isExchange'] == 'true' ||
+        json['is_exchange'] == true ||
+        json['is_exchange'] == 'true' ||
+        json['is_exchange'] == 1;
 
     return OrderModel(
       id: parseNullableInt(json['id']) ?? 0,

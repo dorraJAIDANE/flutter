@@ -55,10 +55,13 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
   bool _loadingCities = false;
   bool _loadingZones = false;
 
-  late bool _isExchange;
+  late final bool _isExchange;
   String? _selectedCarrier;
   bool _submitting = false;
   String? _errorMsg;
+
+  bool get _isAllLocked => widget.order.isLockedForEdit;
+  bool get _isClientLocked => widget.order.isClientAndAddressLocked;
 
   @override
   void initState() {
@@ -70,14 +73,16 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
     _phoneCtrl = TextEditingController(text: _cleanInitial(o.phoneNumber));
     _phone2Ctrl = TextEditingController(text: _cleanInitial(o.phone2));
     _initProductLines(o);
+    _isExchange = o.isExchangeOrder;
     _totalCtrl = TextEditingController(
-      text: o.effectiveTotal > 0 ? o.effectiveTotal.toStringAsFixed(2) : '',
+      text: o.effectiveTotal > 0
+          ? o.effectiveTotal.toStringAsFixed(2)
+          : (_isExchange ? '0.00' : ''),
     );
     _addressCtrl = TextEditingController(text: _cleanInitial(o.adresse));
     _villeTextCtrl = TextEditingController(text: _cleanInitial(o.ville));
     _zoneTextCtrl = TextEditingController(text: _cleanInitial(o.zone));
     _commentCtrl = TextEditingController(text: _cleanInitial(o.commentaire));
-    _isExchange = o.exchange;
 
     _selectedGov = _cleanInitial(o.gouvernorat).isEmpty
         ? null
@@ -180,6 +185,7 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
   }
 
   void _recalculateTotalFromProducts() {
+    if (_isExchange) return;
     final sub = _productLines.fold<double>(0, (acc, e) => acc + e.lineTotal);
     final shipping = widget.order.fraisLivraison ??
         widget.state.storeSettings?.fraisLivraison ??
@@ -190,6 +196,7 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
   }
 
   Future<void> _openProductsMultiPicker() async {
+    if (_isAllLocked) return;
     FocusScope.of(context).unfocus();
     HapticFeedback.selectionClick();
     final updated = await showOrderProductsMultiPickerSheet(
@@ -366,19 +373,30 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
         ? _productLines.map((e) => e.unitPrice.toStringAsFixed(2)).join('; ')
         : widget.order.prix;
 
+    if (_isAllLocked) {
+      return widget.order;
+    }
+
     return widget.order.copyWith(
-      nom: _nameCtrl.text.trim(),
-      phoneNumber: _phoneCtrl.text.trim(),
-      phone2: _phone2Ctrl.text.trim().isEmpty ? null : _phone2Ctrl.text.trim(),
+      nom: _isClientLocked ? widget.order.nom : _nameCtrl.text.trim(),
+      phoneNumber:
+          _isClientLocked ? widget.order.phoneNumber : _phoneCtrl.text.trim(),
+      phone2: _isClientLocked
+          ? widget.order.phone2
+          : (_phone2Ctrl.text.trim().isEmpty ? null : _phone2Ctrl.text.trim()),
       produit: produitStr,
       quantite: quantiteStr,
       prix: prixStr,
       total: total,
-      gouvernorat: (_selectedGov ?? '').trim(),
-      ville: villeVal,
-      zone: zoneVal,
-      adresse: _addressCtrl.text.trim(),
-      commentaire: _commentCtrl.text.trim(),
+      gouvernorat:
+          _isClientLocked ? widget.order.gouvernorat : (_selectedGov ?? '').trim(),
+      ville: _isClientLocked ? widget.order.ville : villeVal,
+      zone: _isClientLocked ? widget.order.zone : zoneVal,
+      adresse:
+          _isClientLocked ? widget.order.adresse : _addressCtrl.text.trim(),
+      commentaire: _isClientLocked
+          ? widget.order.commentaire
+          : _commentCtrl.text.trim(),
       exchange: _isExchange,
     );
   }
@@ -387,7 +405,20 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
 
   Future<void> _submit({required bool andDispatch}) async {
     setState(() => _errorMsg = null);
-    if (!_formKey.currentState!.validate()) return;
+    if (!andDispatch && _isAllLocked) {
+      setState(() {
+        _errorMsg = widget.order.editLockReason ??
+            'Cette commande ne peut plus être modifiée.';
+      });
+      return;
+    }
+    if (andDispatch && widget.order.hasBordereau) {
+      setState(() {
+        _errorMsg = 'Cette commande existe déjà chez la société de livraison.';
+      });
+      return;
+    }
+    if (!_isAllLocked && !_formKey.currentState!.validate()) return;
 
     final edited = _buildEditedOrder();
     if (andDispatch) {
@@ -643,26 +674,128 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                         const SizedBox(height: 16),
                       ],
 
-                      // Informations client
-                      const Text(
-                        'Client',
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w800,
-                          color: XfyColors.ink,
+                      // Bandeau verrouillage (commande déjà expédiée ou statut verrouillé)
+                      if (_isAllLocked)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 14),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: XfyColors.roseSoft,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: XfyColors.rose.withValues(alpha: 0.35),
+                            ),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Icon(
+                                Icons.lock_outline_rounded,
+                                size: 19,
+                                color: XfyColors.rose,
+                              ),
+                              const SizedBox(width: 9),
+                              Expanded(
+                                child: Text(
+                                  widget.order.editLockReason ??
+                                      'Modification bloquée comme sur le Web.',
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: XfyColors.rose,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      else if (_isExchange)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 14),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: XfyColors.amberSoft,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: XfyColors.amber.withValues(alpha: 0.45),
+                            ),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Icon(
+                                Icons.swap_horiz_rounded,
+                                size: 20,
+                                color: Color(0xFFB45309),
+                              ),
+                              const SizedBox(width: 9),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      widget.order.oldBordereau != null &&
+                                              widget.order.oldBordereau!
+                                                  .trim()
+                                                  .isNotEmpty
+                                          ? 'Commande d\'Échange (Ancien bordereau : ${widget.order.oldBordereau})'
+                                          : 'Commande d\'Échange',
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: Color(0xFF92400E),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    const Text(
+                                      'Comme sur le Web, les coordonnées client, l\'adresse et le commentaire sont verrouillés. Modifiez uniquement les produits, quantités et le total COD (0 DT autorisé).',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: Color(0xFF92400E),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
+
+                      // Informations client
+                      Row(
+                        children: [
+                          const Text(
+                            'Client',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                              color: XfyColors.ink,
+                            ),
+                          ),
+                          if (_isClientLocked) ...[
+                            const SizedBox(width: 6),
+                            const Icon(
+                              Icons.lock_outline_rounded,
+                              size: 14,
+                              color: XfyColors.inkMuted,
+                            ),
+                          ],
+                        ],
                       ),
                       const SizedBox(height: 8),
                       TextFormField(
                         controller: _nameCtrl,
+                        enabled: !_isClientLocked,
                         textCapitalization: TextCapitalization.words,
                         decoration: const InputDecoration(
                           labelText: 'Nom complet du client *',
                           prefixIcon: Icon(Icons.person_outline_rounded, size: 20),
                         ),
-                        validator: (v) => (v == null || v.trim().isEmpty)
-                            ? 'Nom requis'
-                            : null,
+                        validator: (v) =>
+                            (!_isClientLocked && (v == null || v.trim().isEmpty))
+                                ? 'Nom requis'
+                                : null,
                       ),
                       const SizedBox(height: 10),
                       Row(
@@ -670,6 +803,7 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                           Expanded(
                             child: TextFormField(
                               controller: _phoneCtrl,
+                              enabled: !_isClientLocked,
                               keyboardType: TextInputType.phone,
                               decoration: const InputDecoration(
                                 labelText: 'Téléphone *',
@@ -677,6 +811,7 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                                 prefixIcon: Icon(Icons.phone_outlined, size: 20),
                               ),
                               validator: (v) {
+                                if (_isClientLocked) return null;
                                 final digits =
                                     (v ?? '').replaceAll(RegExp(r'\D'), '');
                                 if (digits.length < 8) {
@@ -690,6 +825,7 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                           Expanded(
                             child: TextFormField(
                               controller: _phone2Ctrl,
+                              enabled: !_isClientLocked,
                               keyboardType: TextInputType.phone,
                               decoration: const InputDecoration(
                                 labelText: 'Tél. 2 (optionnel)',
@@ -702,13 +838,25 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                       ),
 
                       const SizedBox(height: 16),
-                      const Text(
-                        'Adresse de livraison',
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w800,
-                          color: XfyColors.ink,
-                        ),
+                      Row(
+                        children: [
+                          const Text(
+                            'Adresse de livraison',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                              color: XfyColors.ink,
+                            ),
+                          ),
+                          if (_isClientLocked) ...[
+                            const SizedBox(width: 6),
+                            const Icon(
+                              Icons.lock_outline_rounded,
+                              size: 14,
+                              color: XfyColors.inkMuted,
+                            ),
+                          ],
+                        ],
                       ),
                       const SizedBox(height: 8),
 
@@ -739,13 +887,17 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                                   child: Text(g, overflow: TextOverflow.ellipsis),
                                 ))
                             .toList(),
-                        onChanged: (v) {
-                          if (v == null || v == _selectedGov) return;
-                          setState(() => _selectedGov = v);
-                          _loadCitiesFor(v);
-                        },
+                        onChanged: _isClientLocked
+                            ? null
+                            : (v) {
+                                if (v == null || v == _selectedGov) return;
+                                setState(() => _selectedGov = v);
+                                _loadCitiesFor(v);
+                              },
                         validator: (v) =>
-                            (!_isExchange && (v == null || v.trim().isEmpty))
+                            (!_isClientLocked &&
+                                    !_isExchange &&
+                                    (v == null || v.trim().isEmpty))
                                 ? 'Gouvernorat requis'
                                 : null,
                       ),
@@ -784,24 +936,29 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                                         Text(c, overflow: TextOverflow.ellipsis),
                                   ))
                               .toList(),
-                          onChanged: (v) {
-                            if (v == null || v == _selectedVille) return;
-                            setState(() {
-                              _selectedVille = v;
-                              _villeTextCtrl.text = v;
-                            });
-                            if (_selectedGov != null) {
-                              _loadZonesFor(_selectedGov!, v);
-                            }
-                          },
+                          onChanged: _isClientLocked
+                              ? null
+                              : (v) {
+                                  if (v == null || v == _selectedVille) return;
+                                  setState(() {
+                                    _selectedVille = v;
+                                    _villeTextCtrl.text = v;
+                                  });
+                                  if (_selectedGov != null) {
+                                    _loadZonesFor(_selectedGov!, v);
+                                  }
+                                },
                           validator: (v) =>
-                              (!_isExchange && (v == null || v.trim().isEmpty))
+                              (!_isClientLocked &&
+                                      !_isExchange &&
+                                      (v == null || v.trim().isEmpty))
                                   ? 'Ville requise'
                                   : null,
                         )
                       else
                         TextFormField(
                           controller: _villeTextCtrl,
+                          enabled: !_isClientLocked,
                           decoration: InputDecoration(
                             labelText: 'Ville / Délégation *',
                             prefixIcon: const Icon(
@@ -821,7 +978,9 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                                 : null,
                           ),
                           validator: (v) =>
-                              (!_isExchange && (v == null || v.trim().isEmpty))
+                              (!_isClientLocked &&
+                                      !_isExchange &&
+                                      (v == null || v.trim().isEmpty))
                                   ? 'Ville requise'
                                   : null,
                         ),
@@ -858,16 +1017,19 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                                         Text(z, overflow: TextOverflow.ellipsis),
                                   ))
                               .toList(),
-                          onChanged: (v) {
-                            setState(() {
-                              _selectedZone = v;
-                              _zoneTextCtrl.text = v ?? '';
-                            });
-                          },
+                          onChanged: _isClientLocked
+                              ? null
+                              : (v) {
+                                  setState(() {
+                                    _selectedZone = v;
+                                    _zoneTextCtrl.text = v ?? '';
+                                  });
+                                },
                         )
                       else
                         TextFormField(
                           controller: _zoneTextCtrl,
+                          enabled: !_isClientLocked,
                           decoration: const InputDecoration(
                             labelText: 'Zone / Localité (optionnel)',
                             prefixIcon: Icon(Icons.explore_outlined, size: 20),
@@ -877,6 +1039,7 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
 
                       TextFormField(
                         controller: _addressCtrl,
+                        enabled: !_isClientLocked,
                         maxLines: 2,
                         minLines: 1,
                         decoration: const InputDecoration(
@@ -885,7 +1048,9 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                           prefixIcon: Icon(Icons.home_outlined, size: 20),
                         ),
                         validator: (v) =>
-                            (!_isExchange && (v == null || v.trim().isEmpty))
+                            (!_isClientLocked &&
+                                    !_isExchange &&
+                                    (v == null || v.trim().isEmpty))
                                 ? 'Adresse requise'
                                 : null,
                       ),
@@ -931,12 +1096,14 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                                               const BorderRadius.vertical(
                                             top: Radius.circular(14),
                                           ),
-                                          onTap: () async {
-                                            await _openProductsMultiPicker();
-                                            field.didChange(
-                                              List.of(_productLines),
-                                            );
-                                          },
+                                          onTap: _isAllLocked
+                                              ? null
+                                              : () async {
+                                                  await _openProductsMultiPicker();
+                                                  field.didChange(
+                                                    List.of(_productLines),
+                                                  );
+                                                },
                                           child: Padding(
                                             padding: const EdgeInsets.all(10),
                                             child: Row(
@@ -1002,12 +1169,19 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                                                     ],
                                                   ),
                                                 ),
-                                                const Icon(
-                                                  Icons
-                                                      .keyboard_arrow_down_rounded,
-                                                  color:
-                                                      XfyColors.inkSecondary,
-                                                ),
+                                                if (!_isAllLocked)
+                                                  const Icon(
+                                                    Icons
+                                                        .keyboard_arrow_down_rounded,
+                                                    color:
+                                                        XfyColors.inkSecondary,
+                                                  )
+                                                else
+                                                  const Icon(
+                                                    Icons.lock_outline_rounded,
+                                                    size: 16,
+                                                    color: XfyColors.inkMuted,
+                                                  ),
                                               ],
                                             ),
                                           ),
@@ -1033,7 +1207,8 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                                               IconButton(
                                                 visualDensity:
                                                     VisualDensity.compact,
-                                                onPressed: line.quantity > 1
+                                                onPressed: (!_isAllLocked &&
+                                                        line.quantity > 1)
                                                     ? () {
                                                         HapticFeedback
                                                             .selectionClick();
@@ -1061,21 +1236,26 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                                               IconButton(
                                                 visualDensity:
                                                     VisualDensity.compact,
-                                                onPressed: () {
-                                                  HapticFeedback
-                                                      .selectionClick();
-                                                  setState(() {
-                                                    line.quantity++;
-                                                    _productsModified = true;
-                                                    _recalculateTotalFromProducts();
-                                                  });
-                                                },
-                                                icon: const Icon(
+                                                onPressed: _isAllLocked
+                                                    ? null
+                                                    : () {
+                                                        HapticFeedback
+                                                            .selectionClick();
+                                                        setState(() {
+                                                          line.quantity++;
+                                                          _productsModified =
+                                                              true;
+                                                          _recalculateTotalFromProducts();
+                                                        });
+                                                      },
+                                                icon: Icon(
                                                   Icons
                                                       .add_circle_outline_rounded,
                                                   size: 20,
-                                                  color:
-                                                      XfyColors.primaryVibrant,
+                                                  color: _isAllLocked
+                                                      ? XfyColors.inkMuted
+                                                      : XfyColors
+                                                          .primaryVibrant,
                                                 ),
                                               ),
                                               const Spacer(),
@@ -1091,28 +1271,31 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                                                         .primaryVibrant,
                                                   ),
                                                 ),
-                                              IconButton(
-                                                visualDensity:
-                                                    VisualDensity.compact,
-                                                tooltip: 'Retirer',
-                                                onPressed: () {
-                                                  HapticFeedback
-                                                      .selectionClick();
-                                                  setState(() {
-                                                    _productLines.removeAt(idx);
-                                                    _productsModified = true;
-                                                    _recalculateTotalFromProducts();
-                                                  });
-                                                  field.didChange(
-                                                    List.of(_productLines),
-                                                  );
-                                                },
-                                                icon: const Icon(
-                                                  Icons.delete_outline_rounded,
-                                                  size: 19,
-                                                  color: XfyColors.rose,
+                                              if (!_isAllLocked)
+                                                IconButton(
+                                                  visualDensity:
+                                                      VisualDensity.compact,
+                                                  tooltip: 'Retirer',
+                                                  onPressed: () {
+                                                    HapticFeedback
+                                                        .selectionClick();
+                                                    setState(() {
+                                                      _productLines
+                                                          .removeAt(idx);
+                                                      _productsModified = true;
+                                                      _recalculateTotalFromProducts();
+                                                    });
+                                                    field.didChange(
+                                                      List.of(_productLines),
+                                                    );
+                                                  },
+                                                  icon: const Icon(
+                                                    Icons
+                                                        .delete_outline_rounded,
+                                                    size: 19,
+                                                    color: XfyColors.rose,
+                                                  ),
                                                 ),
-                                              ),
                                             ],
                                           ),
                                         ),
@@ -1121,8 +1304,9 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                                   );
                                 }),
                               ],
-                              Material(
-                                color: _productLines.isEmpty
+                              if (!_isAllLocked)
+                                Material(
+                                  color: _productLines.isEmpty
                                     ? XfyColors.surface
                                     : XfyColors.primarySoft
                                         .withValues(alpha: 0.65),
@@ -1216,23 +1400,30 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                       const SizedBox(height: 10),
                       TextFormField(
                         controller: _totalCtrl,
+                        enabled: !_isAllLocked,
                         keyboardType: const TextInputType.numberWithOptions(
                           decimal: true,
                         ),
                         decoration: InputDecoration(
-                          labelText: 'Total COD (DT) *',
+                          labelText: _isExchange
+                              ? 'Total COD Échange (DT) *'
+                              : 'Total COD (DT) *',
                           prefixIcon:
                               const Icon(Icons.payments_outlined, size: 20),
-                          helperText: _productLines.isNotEmpty
-                              ? 'Sous-total : ${XfyFormatters.formatTnd(_productLines.fold<double>(0, (s, l) => s + l.lineTotal))} + Livraison : ${XfyFormatters.formatTnd(widget.order.fraisLivraison ?? widget.state.storeSettings?.fraisLivraison ?? 7.0)}'
-                              : null,
+                          helperText: _isExchange
+                              ? 'Différence à encaisser au client (0 DT possible pour un échange gratuit)'
+                              : (_productLines.isNotEmpty
+                                  ? 'Sous-total : ${XfyFormatters.formatTnd(_productLines.fold<double>(0, (s, l) => s + l.lineTotal))} + Livraison : ${XfyFormatters.formatTnd(widget.order.fraisLivraison ?? widget.state.storeSettings?.fraisLivraison ?? 7.0)}'
+                                  : null),
                         ),
                         validator: (v) {
                           final val = double.tryParse(
                             (v ?? '').trim().replaceAll(',', '.'),
                           );
-                          if (val == null || val <= 0) {
-                            return 'Montant > 0 requis';
+                          if (val == null || (_isExchange ? val < 0 : val <= 0)) {
+                            return _isExchange
+                                ? 'Montant >= 0 requis'
+                                : 'Montant > 0 requis';
                           }
                           return null;
                         },
@@ -1240,29 +1431,15 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                       const SizedBox(height: 10),
                       TextFormField(
                         controller: _commentCtrl,
+                        enabled: !_isClientLocked,
                         maxLines: 2,
                         minLines: 1,
-                        decoration: const InputDecoration(
-                          labelText: 'Commentaire livreur (optionnel)',
-                          prefixIcon: Icon(Icons.notes_rounded, size: 20),
+                        decoration: InputDecoration(
+                          labelText: _isClientLocked
+                              ? 'Commentaire livreur (verrouillé)'
+                              : 'Commentaire livreur (optionnel)',
+                          prefixIcon: const Icon(Icons.notes_rounded, size: 20),
                         ),
-                      ),
-                      const SizedBox(height: 6),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text(
-                          'Colis échange',
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        subtitle: const Text(
-                          'Cocher s\'il s\'agit d\'un échange avec un ancien colis',
-                          style: TextStyle(fontSize: 11.5),
-                        ),
-                        value: _isExchange,
-                        onChanged: (v) => setState(() => _isExchange = v),
                       ),
 
                       if (_errorMsg != null) ...[
@@ -1326,22 +1503,26 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                           label: Text(
                             _submitting
                                 ? 'Envoi en cours...'
-                                : 'Enregistrer & Envoyer à ${OrderModel.formatCarrierLabel(_selectedCarrier ?? carriers.first)}',
+                                : (_isAllLocked
+                                    ? 'Envoyer à ${OrderModel.formatCarrierLabel(_selectedCarrier ?? carriers.first)}'
+                                    : 'Enregistrer & Envoyer à ${OrderModel.formatCarrierLabel(_selectedCarrier ?? carriers.first)}'),
                             style: const TextStyle(fontWeight: FontWeight.w800),
                           ),
                         ),
-                        const SizedBox(height: 10),
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            minimumSize: const Size.fromHeight(44),
+                        if (!_isAllLocked) ...[
+                          const SizedBox(height: 10),
+                          OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size.fromHeight(44),
+                            ),
+                            onPressed: _submitting
+                                ? null
+                                : () => _submit(andDispatch: false),
+                            icon: const Icon(Icons.save_outlined, size: 18),
+                            label: const Text('Enregistrer les champs seulement'),
                           ),
-                          onPressed: _submitting
-                              ? null
-                              : () => _submit(andDispatch: false),
-                          icon: const Icon(Icons.save_outlined, size: 18),
-                          label: const Text('Enregistrer les champs seulement'),
-                        ),
-                      ] else
+                        ],
+                      ] else if (!_isAllLocked)
                         FilledButton.icon(
                           style: FilledButton.styleFrom(
                             backgroundColor: XfyColors.primaryVibrant,

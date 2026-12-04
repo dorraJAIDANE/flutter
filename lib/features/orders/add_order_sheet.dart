@@ -50,7 +50,6 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
   bool _loadingZones = false;
 
   bool _manualTotal = false;
-  bool _isExchange = false;
   bool _saving = false;
   DateTime _targetDate = DateTime.now();
 
@@ -218,7 +217,7 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
         zone: _selectedZone ?? _zoneTextCtrl.text.trim(),
         adresse: _addressCtrl.text,
         commentaire: _commentCtrl.text,
-        exchange: _isExchange,
+        exchange: false,
         targetDate: _targetDate,
       );
       if (!mounted) return;
@@ -718,20 +717,7 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
                           prefixIcon: Icon(Icons.notes_rounded),
                         ),
                       ),
-                      const SizedBox(height: 8),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text(
-                          'Commande d\'échange',
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        value: _isExchange,
-                        onChanged: (v) => setState(() => _isExchange = v),
-                      ),
-                      const SizedBox(height: 14),
+                      const SizedBox(height: 16),
                       FilledButton.icon(
                         style: FilledButton.styleFrom(
                           backgroundColor: XfyColors.primaryVibrant,

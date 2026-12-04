@@ -799,26 +799,32 @@ class _BatchSendToDeliverySheetState extends State<_BatchSendToDeliverySheet> {
                                     ],
                                   ),
                                 ),
-                                TextButton(
-                                  onPressed: _sending
-                                      ? null
-                                      : () async {
-                                          await showModalBottomSheet(
-                                            context: context,
-                                            isScrollControlled: true,
-                                            builder: (_) => SendToDeliverySheet(
-                                              state: widget.state,
-                                              order: o,
-                                              dispatchMode: false,
-                                            ),
-                                          );
-                                          if (mounted) setState(() {});
-                                        },
-                                  child: const Text(
-                                    'Compléter',
-                                    style: TextStyle(fontWeight: FontWeight.w800),
+                                if (!o.isLockedForEdit)
+                                  TextButton(
+                                    onPressed: _sending
+                                        ? null
+                                        : () async {
+                                            await showModalBottomSheet(
+                                              context: context,
+                                              isScrollControlled: true,
+                                              builder: (_) =>
+                                                  SendToDeliverySheet(
+                                                state: widget.state,
+                                                order: o,
+                                                dispatchMode: false,
+                                              ),
+                                            );
+                                            if (mounted) setState(() {});
+                                          },
+                                    child: Text(
+                                      o.isExchangeOrder
+                                          ? 'Modifier'
+                                          : 'Compléter',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
                                   ),
-                                ),
                               ],
                             ),
                           ),
@@ -1221,10 +1227,14 @@ Future<bool> showColorPaletteSheet(
 }
 
 // ============================================================================
-// 4. ÉCHANGE (DUPLIQUER, ACTIVER, CONFIGURER, DÉSACTIVER — EXACT WEB)
+// 4. ÉCHANGE — 100 % IDENTIQUE AU WEB (`activateSelectedOrdersAsExchange`)
+//    • 1 seule commande à la fois -> `POST /commande/{id}/duplicate-exchange`
+//    • Crée une nouvelle commande `en_cours` marquée Échange avec `oldBordereau`
+//    • Sur la commande d'échange : client/adresse/commentaire verrouillés,
+//      seuls Produit(s), Quantité et Total COD (0 DT possible) sont modifiables
 // ============================================================================
 
-Future<bool> showExchangeActionsSheet(
+Future<({bool changed, OrderModel? createdExchange})> showExchangeActionsSheet(
   BuildContext context,
   AppState state,
   List<OrderModel> selectedOrders,
@@ -1233,33 +1243,48 @@ Future<bool> showExchangeActionsSheet(
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
         backgroundColor: XfyColors.amber,
-        content: Text('Sélectionnez au moins une commande pour l\'échange.'),
+        content: Text(
+          'Veuillez sélectionner une commande pour configurer l\'échange.',
+        ),
       ),
     );
-    return false;
+    return (changed: false, createdExchange: null);
   }
 
-  final done = await showModalBottomSheet<bool>(
+  if (selectedOrders.length > 1) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        backgroundColor: XfyColors.amber,
+        content: Text(
+          'Veuillez sélectionner une seule commande pour configurer l\'échange.',
+        ),
+      ),
+    );
+    return (changed: false, createdExchange: null);
+  }
+
+  final res =
+      await showModalBottomSheet<({bool changed, OrderModel? createdExchange})>(
     context: context,
     isScrollControlled: true,
     builder: (_) => _ExchangeActionsSheet(
       state: state,
-      selectedOrders: selectedOrders,
+      order: selectedOrders.first,
       parentContext: context,
     ),
   );
-  return done == true;
+  return res ?? (changed: false, createdExchange: null);
 }
 
 class _ExchangeActionsSheet extends StatefulWidget {
   const _ExchangeActionsSheet({
     required this.state,
-    required this.selectedOrders,
+    required this.order,
     required this.parentContext,
   });
 
   final AppState state;
-  final List<OrderModel> selectedOrders;
+  final OrderModel order;
   final BuildContext parentContext;
 
   @override
@@ -1267,35 +1292,7 @@ class _ExchangeActionsSheet extends StatefulWidget {
 }
 
 class _ExchangeActionsSheetState extends State<_ExchangeActionsSheet> {
-  late final TextEditingController _oldBordCtrl;
-  late final TextEditingController _priceCtrl;
-  late final TextEditingController _commentCtrl;
-  bool _showConfigForm = false;
   bool _working = false;
-
-  OrderModel? get _single =>
-      widget.selectedOrders.length == 1 ? widget.selectedOrders.first : null;
-
-  @override
-  void initState() {
-    super.initState();
-    final s = _single;
-    _oldBordCtrl = TextEditingController(
-      text: s?.oldBordereau ?? s?.numeroBordereau ?? '',
-    );
-    _priceCtrl = TextEditingController(
-      text: s?.exchangePrice != null ? s!.exchangePrice!.toStringAsFixed(2) : '',
-    );
-    _commentCtrl = TextEditingController(text: s?.exchangeComment ?? '');
-  }
-
-  @override
-  void dispose() {
-    _oldBordCtrl.dispose();
-    _priceCtrl.dispose();
-    _commentCtrl.dispose();
-    super.dispose();
-  }
 
   void _showMsg(String text, {Color? bg}) {
     if (!widget.parentContext.mounted) return;
@@ -1304,9 +1301,37 @@ class _ExchangeActionsSheetState extends State<_ExchangeActionsSheet> {
     );
   }
 
+  Future<void> _duplicateAsExchange() async {
+    setState(() => _working = true);
+    HapticFeedback.mediumImpact();
+    try {
+      final created = await widget.state.duplicateOrderAsExchange(widget.order);
+      if (mounted) {
+        Navigator.pop<({bool changed, OrderModel? createdExchange})>(
+          context,
+          (changed: true, createdExchange: created),
+        );
+      }
+      _showMsg(
+        'Nouvelle commande d\'échange #${created.id} créée avec succès.',
+        bg: XfyColors.emerald,
+      );
+    } catch (e) {
+      if (mounted) setState(() => _working = false);
+      _showMsg('Erreur : $e', bg: XfyColors.rose);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final single = _single;
+    final order = widget.order;
+    final isAlreadyExchange = order.isExchangeOrder;
+    final oldBord = (order.oldBordereau != null &&
+            order.oldBordereau!.trim().isNotEmpty &&
+            order.oldBordereau!.trim().toUpperCase() != 'N/A')
+        ? order.oldBordereau!.trim()
+        : null;
+
     return SafeArea(
       child: Padding(
         padding: EdgeInsets.fromLTRB(
@@ -1350,18 +1375,20 @@ class _ExchangeActionsSheetState extends State<_ExchangeActionsSheet> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          'Gestion Échange',
-                          style: TextStyle(
+                        Text(
+                          isAlreadyExchange
+                              ? 'Commande d\'Échange #${order.id}'
+                              : 'Marquer Échange',
+                          style: const TextStyle(
                             fontSize: 17,
                             fontWeight: FontWeight.w800,
                             color: XfyColors.ink,
                           ),
                         ),
                         Text(
-                          single != null
-                              ? 'Commande #${single.id} • ${single.nom}'
-                              : '${widget.selectedOrders.length} commandes sélectionnées',
+                          '#${order.id} • ${order.nom}${order.hasBordereau ? ' • ${order.numeroBordereau}' : ''}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             fontSize: 12.5,
                             color: XfyColors.inkSecondary,
@@ -1372,161 +1399,138 @@ class _ExchangeActionsSheetState extends State<_ExchangeActionsSheet> {
                   ),
                 ],
               ),
+              const SizedBox(height: 14),
+
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: XfyColors.amberSoft.withValues(alpha: 0.7),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: XfyColors.amber.withValues(alpha: 0.4),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (isAlreadyExchange) ...[
+                      Text(
+                        oldBord != null
+                            ? 'Ancien N° Bordereau : $oldBord'
+                            : 'Cette commande est marquée comme Échange.',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF92400E),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        order.isLockedForEdit
+                            ? 'Cette commande d\'échange est verrouillée (déjà expédiée ou statut final).'
+                            : 'Comme sur le Web : client, adresse et commentaire sont verrouillés. Modifiez les produits, quantités ou le total COD (0 DT autorisé) puis envoyez au transporteur.',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Color(0xFF92400E),
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ] else ...[
+                      const Text(
+                        'Création d\'une nouvelle commande d\'échange (comme sur le Web)',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF92400E),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        order.hasBordereau
+                            ? 'La commande #${order.id} sera dupliquée en nouvelle commande « En cours » marquée Échange avec son ancien bordereau (${order.numeroBordereau}). Vous pourrez ensuite changer les produits et le total COD.'
+                            : 'La commande #${order.id} sera dupliquée en nouvelle commande « En cours » marquée Échange. Vous pourrez ensuite changer les produits et le total COD avant l\'expédition.',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Color(0xFF92400E),
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+
               const SizedBox(height: 16),
 
-              if (single != null) ...[
+              if (isAlreadyExchange && !order.isLockedForEdit) ...[
                 FilledButton.icon(
                   style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFFD97706),
+                    backgroundColor: XfyColors.primaryVibrant,
                     foregroundColor: Colors.white,
                     minimumSize: const Size.fromHeight(48),
                   ),
                   onPressed: _working
                       ? null
                       : () async {
-                          setState(() => _working = true);
-                          try {
-                            await widget.state.duplicateOrderAsExchange(single);
-                            if (context.mounted) Navigator.pop(context, true);
-                            _showMsg(
-                              'Nouvelle commande d\'échange créée avec succès !',
-                              bg: XfyColors.emerald,
+                          final edited = await showModalBottomSheet<
+                              ({OrderModel order, String message})>(
+                            context: context,
+                            isScrollControlled: true,
+                            builder: (_) => SendToDeliverySheet(
+                              state: widget.state,
+                              order: order,
+                              dispatchMode: false,
+                            ),
+                          );
+                          if (edited != null && context.mounted) {
+                            Navigator.pop<
+                                ({bool changed, OrderModel? createdExchange})>(
+                              context,
+                              (changed: true, createdExchange: null),
                             );
-                          } catch (e) {
-                            if (mounted) setState(() => _working = false);
-                            _showMsg('Erreur : $e', bg: XfyColors.rose);
+                            _showMsg(edited.message, bg: XfyColors.emerald);
                           }
                         },
-                  icon: const Icon(Icons.copy_all_rounded, size: 19),
+                  icon: const Icon(Icons.edit_outlined, size: 19),
                   label: const Text(
-                    'Créer une nouvelle commande d\'échange',
+                    'Modifier produit(s) / total de l\'échange',
                     style: TextStyle(fontWeight: FontWeight.w800),
                   ),
                 ),
                 const SizedBox(height: 10),
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
+                    foregroundColor: XfyColors.rose,
+                    side: const BorderSide(color: XfyColors.rose),
                     minimumSize: const Size.fromHeight(46),
                   ),
                   onPressed: _working
                       ? null
-                      : () =>
-                          setState(() => _showConfigForm = !_showConfigForm),
-                  icon: const Icon(Icons.tune_rounded, size: 18),
-                  label: Text(
-                    _showConfigForm
-                        ? 'Masquer les détails d\'échange'
-                        : 'Configurer ancien bordereau / prix échange',
-                  ),
+                      : () async {
+                          setState(() => _working = true);
+                          try {
+                            await widget.state.deactivateOrderExchange(order);
+                            if (context.mounted) {
+                              Navigator.pop<
+                                  ({
+                                    bool changed,
+                                    OrderModel? createdExchange
+                                  })>(
+                                context,
+                                (changed: true, createdExchange: null),
+                              );
+                            }
+                            _showMsg(
+                              'Statut d\'échange retiré de la commande #${order.id}.',
+                            );
+                          } catch (e) {
+                            if (mounted) setState(() => _working = false);
+                            _showMsg('Erreur : $e', bg: XfyColors.rose);
+                          }
+                        },
+                  icon: const Icon(Icons.remove_circle_outline_rounded),
+                  label: const Text('Retirer le statut Échange'),
                 ),
-                if (_showConfigForm) ...[
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _oldBordCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Ancien N° Bordereau',
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _priceCtrl,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(
-                      labelText: 'Différence de prix échange (DT)',
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _commentCtrl,
-                    maxLines: 2,
-                    decoration: const InputDecoration(
-                      labelText: 'Commentaire échange',
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  FilledButton(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: XfyColors.primaryVibrant,
-                      minimumSize: const Size.fromHeight(44),
-                    ),
-                    onPressed: _working
-                        ? null
-                        : () async {
-                            setState(() => _working = true);
-                            try {
-                              await widget.state.configureOrderExchange(
-                                single,
-                                oldBordereau: _oldBordCtrl.text.trim(),
-                                exchangePrice: double.tryParse(
-                                  _priceCtrl.text.trim().replaceAll(',', '.'),
-                                ),
-                                exchangeComment: _commentCtrl.text.trim(),
-                              );
-                              if (context.mounted) Navigator.pop(context, true);
-                              _showMsg(
-                                'Échange configuré !',
-                                bg: XfyColors.emerald,
-                              );
-                            } catch (e) {
-                              if (mounted) setState(() => _working = false);
-                              _showMsg('Erreur : $e', bg: XfyColors.rose);
-                            }
-                          },
-                    child: const Text('Enregistrer la configuration'),
-                  ),
-                ],
-                if (single.exchange) ...[
-                  const SizedBox(height: 10),
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: XfyColors.rose,
-                      side: const BorderSide(color: XfyColors.rose),
-                      minimumSize: const Size.fromHeight(46),
-                    ),
-                    onPressed: _working
-                        ? null
-                        : () async {
-                            setState(() => _working = true);
-                            try {
-                              await widget.state.deactivateOrderExchange(single);
-                              if (context.mounted) Navigator.pop(context, true);
-                              _showMsg('Échange désactivé sur #${single.id}.');
-                            } catch (e) {
-                              if (mounted) setState(() => _working = false);
-                              _showMsg('Erreur : $e', bg: XfyColors.rose);
-                            }
-                          },
-                    icon: const Icon(Icons.remove_circle_outline_rounded),
-                    label: const Text('Retirer le statut Échange'),
-                  ),
-                ] else ...[
-                  const SizedBox(height: 10),
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size.fromHeight(46),
-                    ),
-                    onPressed: _working
-                        ? null
-                        : () async {
-                            setState(() => _working = true);
-                            try {
-                              await widget.state
-                                  .activateExchangeOnOrders([single]);
-                              if (context.mounted) Navigator.pop(context, true);
-                              _showMsg(
-                                'Commande #${single.id} marquée comme Échange.',
-                                bg: XfyColors.emerald,
-                              );
-                            } catch (e) {
-                              if (mounted) setState(() => _working = false);
-                              _showMsg('Erreur : $e', bg: XfyColors.rose);
-                            }
-                          },
-                    icon: const Icon(Icons.swap_horiz_rounded),
-                    label: const Text('Marquer cette commande comme Échange'),
-                  ),
-                ],
               ] else ...[
                 FilledButton.icon(
                   style: FilledButton.styleFrom(
@@ -1534,28 +1538,21 @@ class _ExchangeActionsSheetState extends State<_ExchangeActionsSheet> {
                     foregroundColor: Colors.white,
                     minimumSize: const Size.fromHeight(48),
                   ),
-                  onPressed: _working
-                      ? null
-                      : () async {
-                          setState(() => _working = true);
-                          try {
-                            final count = await widget.state
-                                .activateExchangeOnOrders(
-                              widget.selectedOrders,
-                            );
-                            if (context.mounted) Navigator.pop(context, true);
-                            _showMsg(
-                              '$count commande(s) marquée(s) comme Échange.',
-                              bg: XfyColors.emerald,
-                            );
-                          } catch (e) {
-                            if (mounted) setState(() => _working = false);
-                            _showMsg('Erreur : $e', bg: XfyColors.rose);
-                          }
-                        },
-                  icon: const Icon(Icons.swap_horiz_rounded),
+                  onPressed: _working ? null : _duplicateAsExchange,
+                  icon: _working
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.swap_horiz_rounded, size: 20),
                   label: Text(
-                    'Marquer ${widget.selectedOrders.length} commandes comme Échange',
+                    _working
+                        ? 'Création de l\'échange...'
+                        : 'Créer la commande d\'échange',
                     style: const TextStyle(fontWeight: FontWeight.w800),
                   ),
                 ),
@@ -2149,6 +2146,20 @@ Future<bool> showBulkStatusSheet(
   List<OrderModel> selectedOrders,
 ) async {
   if (selectedOrders.isEmpty) return false;
+  final modifiable =
+      selectedOrders.where((o) => !o.isStatusChangeLocked).toList();
+  if (modifiable.isEmpty) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        backgroundColor: XfyColors.amber,
+        content: Text(
+          'Le statut des commandes sélectionnées est verrouillé (Retournée, Annulée ou En Entrepôt).',
+        ),
+      ),
+    );
+    return false;
+  }
+  final anyShipped = modifiable.any((o) => o.hasBordereau);
   final chosen = await showModalBottomSheet<String>(
     context: context,
     builder: (ctx) => SafeArea(
@@ -2170,46 +2181,63 @@ Future<bool> showBulkStatusSheet(
             ),
             const SizedBox(height: 14),
             Text(
-              'Changer le statut XFY (${selectedOrders.length} commandes)',
+              'Changer le statut XFY (${modifiable.length} commande(s))',
               style: const TextStyle(
                 fontSize: 16.5,
                 fontWeight: FontWeight.w800,
                 color: XfyColors.ink,
               ),
             ),
+            if (anyShipped) ...[
+              const SizedBox(height: 4),
+              const Text(
+                'Les commandes déjà expédiées ne peuvent pas repasser en « En cours » ou « Pas de réponse ».',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: XfyColors.inkSecondary,
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
-            ...XfyFormatters.selectableStatuses.map(
-              (meta) => Padding(
+            ...XfyFormatters.selectableStatuses.map((meta) {
+              final allowedForAny =
+                  modifiable.any((o) => o.isStatusOptionAllowed(meta.key));
+              return Padding(
                 padding: const EdgeInsets.only(bottom: 8),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(12),
-                  onTap: () => Navigator.pop(ctx, meta.key),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 11,
-                    ),
-                    decoration: BoxDecoration(
-                      color: meta.bgColor,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(meta.icon, color: meta.color, size: 19),
-                        const SizedBox(width: 10),
-                        Text(
-                          meta.label,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w800,
-                            color: meta.color,
+                child: Opacity(
+                  opacity: allowedForAny ? 1.0 : 0.35,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: allowedForAny
+                        ? () => Navigator.pop(ctx, meta.key)
+                        : null,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 11,
+                      ),
+                      decoration: BoxDecoration(
+                        color: meta.bgColor,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(meta.icon, color: meta.color, size: 19),
+                          const SizedBox(width: 10),
+                          Text(
+                            meta.label,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              color: meta.color,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ),
+              );
+            }),
           ],
         ),
       ),
@@ -2217,7 +2245,7 @@ Future<bool> showBulkStatusSheet(
   );
   if (chosen == null || !context.mounted) return false;
   try {
-    final n = await state.bulkUpdateOrdersStatus(selectedOrders, chosen);
+    final n = await state.bulkUpdateOrdersStatus(modifiable, chosen);
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
