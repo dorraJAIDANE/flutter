@@ -1527,60 +1527,59 @@ class _OrderCard extends StatelessWidget {
                       ],
                     ),
 
-                    // Statut transporteur + Badge Doublon cliquable
-                    if (order.hasCarrierStatus || duplicateCount > 1) ...[
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 5,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          if (order.hasCarrierStatus)
-                            CarrierStatusPill(
-                              carrierStatus: order.carrierStatusLabel!,
-                              carrierName: order.formattedCarrierName,
-                              compact: true,
-                            ),
-                          if (duplicateCount > 1)
-                            GestureDetector(
-                              onTap: onDuplicateTap,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 7,
-                                  vertical: 2.5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFF3E8FF),
-                                  borderRadius: BorderRadius.circular(6),
-                                  border: Border.all(
-                                    color: const Color(0xFFA855F7)
-                                        .withValues(alpha: 0.45),
-                                  ),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(
-                                      Icons.content_copy_rounded,
-                                      size: 11,
-                                      color: Color(0xFF7E22CE),
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      'Doublon ×$duplicateCount',
-                                      style: const TextStyle(
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w800,
-                                        color: Color(0xFF7E22CE),
-                                      ),
-                                    ),
-                                  ],
+                    // Émetteur (Site, Robot, Collaborateur...) + Statut transporteur + Badge Doublon cliquable
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 5,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        OrderEmitterBadge(order: order, compact: true),
+                        if (order.hasCarrierStatus)
+                          CarrierStatusPill(
+                            carrierStatus: order.carrierStatusLabel!,
+                            carrierName: order.formattedCarrierName,
+                            compact: true,
+                          ),
+                        if (duplicateCount > 1)
+                          GestureDetector(
+                            onTap: onDuplicateTap,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF3E8FF),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                  color: const Color(0xFFA855F7)
+                                      .withValues(alpha: 0.45),
                                 ),
                               ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.content_copy_rounded,
+                                    size: 11,
+                                    color: Color(0xFF7E22CE),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    'Doublon ×$duplicateCount',
+                                    style: const TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF7E22CE),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                        ],
-                      ),
-                    ],
+                          ),
+                      ],
+                    ),
 
                     const SizedBox(height: 9),
                     Row(

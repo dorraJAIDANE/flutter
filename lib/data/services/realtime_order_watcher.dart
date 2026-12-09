@@ -16,11 +16,13 @@ class RealtimeOrderWatcher {
   RealtimeOrderWatcher({
     required this.api,
     required this.onNewOrder,
+    this.onOrderUpdated,
     this.onStatusChanged,
   });
 
   final XfyApiService api;
   final void Function(OrderModel order) onNewOrder;
+  final void Function(OrderModel order)? onOrderUpdated;
   final VoidCallback? onStatusChanged;
 
   StompClient? _stompClient;
@@ -81,12 +83,12 @@ class RealtimeOrderWatcher {
     }
 
     _pollTimer ??= Timer.periodic(
-      const Duration(seconds: 25),
+      const Duration(seconds: 12),
       (_) {
-        // Quand STOMP WebSocket est connecté (push temps réel), on vérifie en secours seulement toutes les 90s
+        // Quand STOMP WebSocket est connecté (push temps réel), on vérifie en secours seulement toutes les 60s
         if (_stompConnected &&
             _lastPollSuccess != null &&
-            DateTime.now().difference(_lastPollSuccess!).inSeconds < 90) {
+            DateTime.now().difference(_lastPollSuccess!).inSeconds < 60) {
           return;
         }
         checkNow();
@@ -182,8 +184,10 @@ class RealtimeOrderWatcher {
             order.storeId != filterStoreId) {
           return;
         }
-        // Ignorer les mises à jour d'anciennes commandes déjà connues
-        if (order.id <= _highestSeenOrderId || _notifiedIds.contains(order.id)) {
+        // Si la commande est déjà connue, propager comme mise à jour silencieuse (sans sonnerie doublon)
+        if (order.id > 0 &&
+            (order.id <= _highestSeenOrderId || _notifiedIds.contains(order.id))) {
+          onOrderUpdated?.call(order);
           return;
         }
         _handleIncomingOrder(order);

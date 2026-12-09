@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
+import '../../data/models/product_model.dart';
 import '../../state/app_state.dart';
 import '../widgets/xfy_image.dart';
 import 'product_picker_sheet.dart';
@@ -55,6 +56,8 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
 
   bool _manualTotal = false;
   bool _saving = false;
+  double _totalOfferSavings = 0;
+  bool _offerFreeShipping = false;
 
   @override
   void initState() {
@@ -86,7 +89,12 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
     try {
       await widget.state.refreshProducts(silent: true);
     } finally {
-      if (mounted) setState(() => _loadingProducts = false);
+      if (mounted) {
+        setState(() {
+          _loadingProducts = false;
+          if (_items.isNotEmpty) _recalculateTotal();
+        });
+      }
     }
   }
 
@@ -169,12 +177,39 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
     });
   }
 
+  int _groupQuantityForProduct(int productId) {
+    int sum = 0;
+    for (final it in _items) {
+      final prod =
+          OrderBundlePricingHelper.resolveProduct(it, widget.state.products);
+      if (prod?.id == productId) sum += it.quantity;
+    }
+    return sum;
+  }
+
+  void _applyBundleTierToLine(
+    OrderProductLineItem item,
+    ProductModel product,
+    ProductBundleOfferModel bundle,
+  ) {
+    final targetTotal = bundle.totalUnits;
+    final otherQty = _groupQuantityForProduct(product.id) - item.quantity;
+    final neededQty = (targetTotal - otherQty).clamp(1, 999);
+    setState(() {
+      item.quantity = neededQty;
+      _manualTotal = false;
+      _recalculateTotal();
+    });
+  }
+
   double _defaultShippingFeeForItems() {
     if (_items.isEmpty) return 0;
+    if (_offerFreeShipping) return 0;
     bool allFreeShipping = true;
     for (final item in _items) {
-      final match = widget.state.resolveCatalogImageMatch(item.name);
-      if (match.product == null || !match.product!.livraisonGratuite) {
+      final prod =
+          OrderBundlePricingHelper.resolveProduct(item, widget.state.products);
+      if (prod == null || !prod.livraisonGratuite) {
         allFreeShipping = false;
         break;
       }
@@ -184,9 +219,17 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
   }
 
   void _recalculateTotal() {
+    final pricing = OrderBundlePricingHelper.applyBundleOffers(
+      _items,
+      widget.state.products,
+    );
+    _totalOfferSavings = pricing.totalSavings;
+    _offerFreeShipping = pricing.freeShippingFromOffers;
     if (_manualTotal) return;
-    final sub = _items.fold<double>(0, (acc, e) => acc + e.lineTotal);
-    final fee = _defaultShippingFeeForItems();
+    final sub = pricing.subtotal;
+    final fee = (pricing.freeShippingFromOffers || pricing.allProductsFreeShipping)
+        ? 0.0
+        : (widget.state.storeSettings?.fraisLivraison ?? 7.0);
     final total = sub + (sub > 0 ? fee : 0);
     _totalCtrl.text = total > 0 ? total.toStringAsFixed(2) : '';
   }
@@ -205,6 +248,7 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
       _items
         ..clear()
         ..addAll(updated);
+      _manualTotal = false;
       _recalculateTotal();
     });
   }
@@ -298,20 +342,47 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 12, 12, 10),
+                  padding: const EdgeInsets.fromLTRB(20, 10, 10, 8),
                   child: Row(
                     children: [
                       const Expanded(
                         child: Text(
                           'Nouvelle commande',
                           style: TextStyle(
-                            fontSize: 18,
+                            fontSize: 17.5,
                             fontWeight: FontWeight.w800,
                             color: XfyColors.ink,
                           ),
                         ),
                       ),
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: XfyColors.primaryVibrant,
+                          foregroundColor: Colors.white,
+                          minimumSize: const Size(0, 38),
+                          padding: const EdgeInsets.symmetric(horizontal: 13),
+                        ),
+                        onPressed: _saving ? null : _submit,
+                        icon: _saving
+                            ? const SizedBox(
+                                width: 15,
+                                height: 15,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(Icons.check_rounded, size: 17),
+                        label: Text(
+                          _saving ? 'Envoi...' : 'Ajouter',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
                       IconButton(
+                        visualDensity: VisualDensity.compact,
                         onPressed: () => Navigator.pop(context),
                         icon: const Icon(Icons.close_rounded),
                       ),
@@ -410,15 +481,26 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
                           final thumb = item.imageUrl ??
                               widget.state
                                   .resolveCatalogProductImage(item.name);
+                          final catalogProd =
+                              OrderBundlePricingHelper.resolveProduct(
+                            item,
+                            widget.state.products,
+                          );
+                          final hasSavings = item.appliedSavings > 0.009;
                           return Container(
                             margin: const EdgeInsets.only(bottom: 8),
                             decoration: BoxDecoration(
-                              color: XfyColors.primarySoft
-                                  .withValues(alpha: 0.45),
+                              color: item.appliedBundle != null
+                                  ? const Color(0xFFECFDF5)
+                                      .withValues(alpha: 0.55)
+                                  : XfyColors.primarySoft
+                                      .withValues(alpha: 0.45),
                               borderRadius: BorderRadius.circular(14),
                               border: Border.all(
-                                color: XfyColors.primaryVibrant
-                                    .withValues(alpha: 0.28),
+                                color: item.appliedBundle != null
+                                    ? XfyColors.emerald.withValues(alpha: 0.45)
+                                    : XfyColors.primaryVibrant
+                                        .withValues(alpha: 0.28),
                               ),
                             ),
                             child: Column(
@@ -469,13 +551,43 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
                                                 ),
                                               ),
                                               const SizedBox(height: 2),
-                                              Text(
-                                                '${XfyFormatters.formatTnd(item.unitPrice)} × ${item.quantity} = ${XfyFormatters.formatTnd(item.lineTotal)}',
-                                                style: const TextStyle(
-                                                  fontSize: 11.5,
-                                                  color: XfyColors.inkSecondary,
-                                                  fontWeight: FontWeight.w600,
-                                                ),
+                                              Wrap(
+                                                spacing: 6,
+                                                runSpacing: 2,
+                                                crossAxisAlignment:
+                                                    WrapCrossAlignment.center,
+                                                children: [
+                                                  if (hasSavings)
+                                                    Text(
+                                                      XfyFormatters.formatTnd(
+                                                        item.regularLineTotal,
+                                                      ),
+                                                      style: const TextStyle(
+                                                        fontSize: 11,
+                                                        color:
+                                                            XfyColors.inkMuted,
+                                                        decoration: TextDecoration
+                                                            .lineThrough,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                      ),
+                                                    ),
+                                                  Text(
+                                                    '${XfyFormatters.formatTnd(item.unitPrice)} × ${item.quantity} = ${XfyFormatters.formatTnd(item.lineTotal)}',
+                                                    style: TextStyle(
+                                                      fontSize: 11.5,
+                                                      color: hasSavings
+                                                          ? const Color(
+                                                              0xFF059669,
+                                                            )
+                                                          : XfyColors
+                                                              .inkSecondary,
+                                                      fontWeight: hasSavings
+                                                          ? FontWeight.w800
+                                                          : FontWeight.w600,
+                                                    ),
+                                                  ),
+                                                ],
                                               ),
                                             ],
                                           ),
@@ -504,6 +616,7 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
                                           } else {
                                             _items.removeAt(idx);
                                           }
+                                          _manualTotal = false;
                                           _recalculateTotal();
                                         }),
                                         icon: const Icon(
@@ -521,6 +634,7 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
                                         visualDensity: VisualDensity.compact,
                                         onPressed: () => setState(() {
                                           item.quantity++;
+                                          _manualTotal = false;
                                           _recalculateTotal();
                                         }),
                                         icon: const Icon(
@@ -535,6 +649,7 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
                                         tooltip: 'Retirer',
                                         onPressed: () => setState(() {
                                           _items.removeAt(idx);
+                                          _manualTotal = false;
                                           _recalculateTotal();
                                         }),
                                         icon: const Icon(
@@ -546,6 +661,20 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
                                     ],
                                   ),
                                 ),
+                                if (catalogProd != null &&
+                                    catalogProd.hasActiveBundles)
+                                  OrderLineBundleOfferBar(
+                                    line: item,
+                                    product: catalogProd,
+                                    totalGroupQty:
+                                        _groupQuantityForProduct(catalogProd.id),
+                                    onSelectBundle: (bundle) =>
+                                        _applyBundleTierToLine(
+                                      item,
+                                      catalogProd,
+                                      bundle,
+                                    ),
+                                  ),
                               ],
                             ),
                           );
@@ -632,9 +761,15 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
                         scrollPadding:
                             const EdgeInsets.fromLTRB(20, 20, 20, 140),
                         onChanged: (_) => _manualTotal = true,
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           labelText: 'Total (DT) *',
-                          prefixIcon: Icon(Icons.payments_outlined),
+                          prefixIcon: const Icon(Icons.payments_outlined),
+                          helperText: _items.isNotEmpty
+                              ? 'Sous-total : ${XfyFormatters.formatTnd(_items.fold<double>(0, (s, l) => s + l.lineTotal))}'
+                                  '${_totalOfferSavings > 0 ? ' (Économie -${XfyFormatters.formatTnd(_totalOfferSavings)})' : ''}'
+                                  ' + Livraison : ${_defaultShippingFeeForItems() == 0 ? 'Gratuite' : XfyFormatters.formatTnd(_defaultShippingFeeForItems())}'
+                              : null,
+                          helperMaxLines: 2,
                         ),
                         validator: (v) {
                           final d = double.tryParse(

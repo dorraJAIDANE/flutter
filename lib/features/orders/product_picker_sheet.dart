@@ -12,22 +12,337 @@ class OrderProductLineItem {
     required this.name,
     required this.quantity,
     required this.unitPrice,
+    double? baseUnitPrice,
+    this.productId,
     this.imageUrl,
-  });
+    this.overrideLineSubtotal,
+    this.appliedBundle,
+    this.appliedSavings = 0,
+    this.appliedFreeShipping = false,
+  }) : baseUnitPrice = baseUnitPrice ?? unitPrice;
 
   String name;
   int quantity;
   double unitPrice;
+  double baseUnitPrice;
+  int? productId;
   String? imageUrl;
+  double? overrideLineSubtotal;
+  ProductBundleOfferModel? appliedBundle;
+  double appliedSavings;
+  bool appliedFreeShipping;
 
-  double get lineTotal => unitPrice * quantity;
+  double get lineTotal =>
+      overrideLineSubtotal ??
+      (((unitPrice * quantity) * 100).roundToDouble() / 100.0);
+
+  double get regularLineTotal =>
+      (((baseUnitPrice * quantity) * 100).roundToDouble() / 100.0);
 
   OrderProductLineItem copy() => OrderProductLineItem(
         name: name,
         quantity: quantity,
         unitPrice: unitPrice,
+        baseUnitPrice: baseUnitPrice,
+        productId: productId,
         imageUrl: imageUrl,
+        overrideLineSubtotal: overrideLineSubtotal,
+        appliedBundle: appliedBundle,
+        appliedSavings: appliedSavings,
+        appliedFreeShipping: appliedFreeShipping,
       );
+}
+
+/// Résolution & application automatique des offres/packs produit (identique au Web XFY).
+class OrderBundlePricingHelper {
+  OrderBundlePricingHelper._();
+
+  static ProductModel? resolveProduct(
+    OrderProductLineItem line,
+    List<ProductModel> catalog,
+  ) {
+    if (line.productId != null && line.productId! > 0) {
+      for (final p in catalog) {
+        if (p.id == line.productId) return p;
+      }
+    }
+    return AppState.resolveCatalogImageFromProducts(catalog, line.name).product;
+  }
+
+  static double resolveBaseUnitPrice(
+    OrderProductLineItem line,
+    List<ProductModel> catalog,
+  ) {
+    final match = AppState.resolveCatalogImageFromProducts(catalog, line.name);
+    if (match.variant != null && match.variant!.price > 0) {
+      return match.variant!.price;
+    }
+    if (match.product != null && match.product!.price > 0) {
+      return match.product!.price;
+    }
+    if (line.baseUnitPrice > 0) return line.baseUnitPrice;
+    return line.unitPrice;
+  }
+
+  /// Recalcule les offres de pack sur toutes les lignes (regroupées par produit catalogue
+  /// afin que plusieurs variantes d'un même produit bénéficient aussi de l'offre quantité).
+  static ({
+    double subtotal,
+    double totalSavings,
+    bool freeShippingFromOffers,
+    bool allProductsFreeShipping,
+  }) applyBundleOffers(
+    List<OrderProductLineItem> lines,
+    List<ProductModel> catalog,
+  ) {
+    if (lines.isEmpty) {
+      return (
+        subtotal: 0,
+        totalSavings: 0,
+        freeShippingFromOffers: false,
+        allProductsFreeShipping: false,
+      );
+    }
+
+    final groups = <int, List<OrderProductLineItem>>{};
+    final productById = <int, ProductModel>{};
+    bool allProdFreeShipping = true;
+
+    for (final line in lines) {
+      final prod = resolveProduct(line, catalog);
+      if (prod != null) {
+        line.productId = prod.id;
+        productById[prod.id] = prod;
+        if (!prod.livraisonGratuite) {
+          allProdFreeShipping = false;
+        }
+        if (line.baseUnitPrice <= 0) {
+          line.baseUnitPrice = resolveBaseUnitPrice(line, catalog);
+        }
+        groups.putIfAbsent(prod.id, () => []).add(line);
+      } else {
+        allProdFreeShipping = false;
+        if (line.baseUnitPrice <= 0) {
+          line.baseUnitPrice = line.unitPrice;
+        }
+      }
+
+      // Réinitialiser l'état d'offre avant recalcul
+      line.appliedBundle = null;
+      line.appliedSavings = 0;
+      line.appliedFreeShipping = false;
+      line.overrideLineSubtotal = null;
+      if (line.baseUnitPrice > 0) {
+        line.unitPrice = line.baseUnitPrice;
+      }
+    }
+
+    bool anyFreeShippingOffer = false;
+    double totalSavings = 0;
+
+    for (final entry in groups.entries) {
+      final prod = productById[entry.key];
+      final groupLines = entry.value;
+      if (prod == null || !prod.hasActiveBundles) continue;
+
+      final totalQty = groupLines.fold<int>(0, (s, l) => s + l.quantity);
+      final bundle = prod.findBundleForQuantity(totalQty);
+      if (bundle == null) continue;
+
+      final regularGroupTotal = groupLines.fold<double>(
+        0,
+        (s, l) => s + (l.baseUnitPrice * l.quantity),
+      );
+      final avgBase =
+          totalQty > 0 ? regularGroupTotal / totalQty : prod.price;
+      if (!bundle.isPromotionalOffer(avgBase)) continue;
+
+      final finalGroupSubtotal = bundle.calculateFinalSubtotal(avgBase);
+      final groupSavings =
+          ((regularGroupTotal - finalGroupSubtotal).clamp(0.0, double.infinity) *
+                      100)
+                  .roundToDouble() /
+              100.0;
+      final effectiveUnit = totalQty > 0 ? finalGroupSubtotal / totalQty : avgBase;
+
+      if (bundle.freeShipping) {
+        anyFreeShippingOffer = true;
+      }
+      totalSavings += groupSavings;
+
+      double allocated = 0;
+      for (int i = 0; i < groupLines.length; i++) {
+        final l = groupLines[i];
+        final isLast = i == groupLines.length - 1;
+        final share = isLast
+            ? ((finalGroupSubtotal - allocated) * 100).roundToDouble() / 100.0
+            : ((finalGroupSubtotal * (l.quantity / totalQty)) * 100)
+                    .roundToDouble() /
+                100.0;
+        allocated += share;
+        l.overrideLineSubtotal = share;
+        l.unitPrice = (effectiveUnit * 100).roundToDouble() / 100.0;
+        l.appliedBundle = bundle;
+        l.appliedFreeShipping = bundle.freeShipping;
+        l.appliedSavings =
+            ((groupSavings * (l.quantity / totalQty)) * 100).roundToDouble() /
+                100.0;
+      }
+    }
+
+    final subtotal = ((lines.fold<double>(0, (s, l) => s + l.lineTotal)) * 100)
+            .roundToDouble() /
+        100.0;
+
+    return (
+      subtotal: subtotal,
+      totalSavings: (totalSavings * 100).roundToDouble() / 100.0,
+      freeShippingFromOffers: anyFreeShippingOffer,
+      allProductsFreeShipping: allProdFreeShipping,
+    );
+  }
+}
+
+/// Barre compacte affichant les offres disponibles sur un produit avec puces cliquables
+/// pour sélectionner directement la quantité de l'offre (ex: 2 pcs • 80 DT, 3 pcs • 115 DT).
+class OrderLineBundleOfferBar extends StatelessWidget {
+  const OrderLineBundleOfferBar({
+    super.key,
+    required this.line,
+    required this.product,
+    required this.totalGroupQty,
+    this.readOnly = false,
+    this.onSelectBundle,
+  });
+
+  final OrderProductLineItem line;
+  final ProductModel product;
+  final int totalGroupQty;
+  final bool readOnly;
+  final void Function(ProductBundleOfferModel bundle)? onSelectBundle;
+
+  @override
+  Widget build(BuildContext context) {
+    final basePrice =
+        line.baseUnitPrice > 0 ? line.baseUnitPrice : product.price;
+    final promos = product.promotionalBundles(basePrice);
+    if (promos.isEmpty) return const SizedBox.shrink();
+
+    final applied = line.appliedBundle;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(10, 7, 10, 8),
+      decoration: BoxDecoration(
+        color: applied != null
+            ? const Color(0xFFECFDF5)
+            : const Color(0xFFF5F3FF),
+        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(13)),
+        border: Border(
+          top: BorderSide(
+            color: applied != null
+                ? XfyColors.emerald.withValues(alpha: 0.25)
+                : const Color(0xFF7C3AED).withValues(alpha: 0.18),
+          ),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                applied != null
+                    ? Icons.local_offer_rounded
+                    : Icons.auto_awesome_rounded,
+                size: 13.5,
+                color: applied != null
+                    ? const Color(0xFF059669)
+                    : const Color(0xFF7C3AED),
+              ),
+              const SizedBox(width: 5),
+              Expanded(
+                child: Text(
+                  applied != null
+                      ? 'Offre appliquée : ${applied.displayTitle}'
+                          '${line.appliedSavings > 0 ? ' (-${XfyFormatters.formatTnd(line.appliedSavings)})' : ''}'
+                          '${applied.freeShipping ? ' • Livraison gratuite' : ''}'
+                      : 'Offres disponibles sur ce produit :',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: applied != null
+                        ? const Color(0xFF065F46)
+                        : const Color(0xFF5B21B6),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 5,
+            children: promos.map((b) {
+              final isSelected = totalGroupQty == b.totalUnits;
+              final finalPrice = b.calculateFinalSubtotal(basePrice);
+              final label =
+                  '${b.totalUnits} pcs • ${XfyFormatters.formatTnd(finalPrice)}'
+                  '${b.freeShipping ? ' • Liv. gratuite' : ''}';
+              return InkWell(
+                borderRadius: BorderRadius.circular(99),
+                onTap: (readOnly || onSelectBundle == null)
+                    ? null
+                    : () {
+                        HapticFeedback.selectionClick();
+                        onSelectBundle!(b);
+                      },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isSelected
+                        ? const Color(0xFF059669)
+                        : Colors.white,
+                    borderRadius: BorderRadius.circular(99),
+                    border: Border.all(
+                      color: isSelected
+                          ? const Color(0xFF059669)
+                          : const Color(0xFF7C3AED).withValues(alpha: 0.38),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (isSelected) ...[
+                        const Icon(
+                          Icons.check_rounded,
+                          size: 12,
+                          color: Colors.white,
+                        ),
+                        const SizedBox(width: 3),
+                      ],
+                      Text(
+                        label,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          color: isSelected
+                              ? Colors.white
+                              : const Color(0xFF5B21B6),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Ouvre la liste déroulante multi-produits (avec photos, recherche, variantes
@@ -82,7 +397,12 @@ class _OrderProductsMultiPickerSheetState
   void initState() {
     super.initState();
     _selected = widget.initialItems.map((e) => e.copy()).toList();
-    if (widget.state.products.isEmpty) {
+    if (widget.state.products.isNotEmpty) {
+      OrderBundlePricingHelper.applyBundleOffers(
+        _selected,
+        widget.state.products,
+      );
+    } else {
       _reloadCatalog();
     }
   }
@@ -126,6 +446,7 @@ class _OrderProductsMultiPickerSheetState
   void _addOrIncrement({
     required String name,
     required double unitPrice,
+    int? productId,
     String? imageUrl,
   }) {
     HapticFeedback.selectionClick();
@@ -134,7 +455,9 @@ class _OrderProductsMultiPickerSheetState
       if (idx >= 0) {
         _selected[idx].quantity++;
         _selected[idx].imageUrl ??= imageUrl;
-        if (_selected[idx].unitPrice <= 0 && unitPrice > 0) {
+        _selected[idx].productId ??= productId;
+        if (_selected[idx].baseUnitPrice <= 0 && unitPrice > 0) {
+          _selected[idx].baseUnitPrice = unitPrice;
           _selected[idx].unitPrice = unitPrice;
         }
       } else {
@@ -143,10 +466,16 @@ class _OrderProductsMultiPickerSheetState
             name: name,
             quantity: 1,
             unitPrice: unitPrice,
+            baseUnitPrice: unitPrice,
+            productId: productId,
             imageUrl: imageUrl,
           ),
         );
       }
+      OrderBundlePricingHelper.applyBundleOffers(
+        _selected,
+        widget.state.products,
+      );
     });
   }
 
@@ -160,6 +489,10 @@ class _OrderProductsMultiPickerSheetState
       } else {
         _selected.removeAt(idx);
       }
+      OrderBundlePricingHelper.applyBundleOffers(
+        _selected,
+        widget.state.products,
+      );
     });
   }
 
@@ -169,6 +502,10 @@ class _OrderProductsMultiPickerSheetState
       if (idx >= 0 && idx < _selected.length) {
         _selected.removeAt(idx);
       }
+      OrderBundlePricingHelper.applyBundleOffers(
+        _selected,
+        widget.state.products,
+      );
     });
   }
 
@@ -544,6 +881,7 @@ class _OrderProductsMultiPickerSheetState
                 _addOrIncrement(
                   name: product.nom,
                   unitPrice: product.price,
+                  productId: product.id,
                   imageUrl: product.resolvedImageUrl,
                 );
               }
@@ -655,6 +993,42 @@ class _OrderProductsMultiPickerSheetState
                                   ),
                                 ),
                               ),
+                            if (product
+                                .promotionalBundles(product.price)
+                                .isNotEmpty)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF3E8FF),
+                                  borderRadius: BorderRadius.circular(99),
+                                  border: Border.all(
+                                    color: const Color(0xFF7C3AED)
+                                        .withValues(alpha: 0.35),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.local_offer_rounded,
+                                      size: 10.5,
+                                      color: Color(0xFF6D28D9),
+                                    ),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      '${product.promotionalBundles(product.price).length} offre(s)',
+                                      style: const TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w800,
+                                        color: Color(0xFF6D28D9),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                           ],
                         ),
                       ],
@@ -673,6 +1047,7 @@ class _OrderProductsMultiPickerSheetState
                       onPlus: () => _addOrIncrement(
                         name: product.nom,
                         unitPrice: product.price,
+                        productId: product.id,
                         imageUrl: product.resolvedImageUrl,
                       ),
                     )
@@ -744,6 +1119,7 @@ class _OrderProductsMultiPickerSheetState
             onTap: () => _addOrIncrement(
               name: fullName,
               unitPrice: vPrice,
+              productId: product.id,
               imageUrl: vImg,
             ),
             child: Container(
@@ -839,6 +1215,7 @@ class _OrderProductsMultiPickerSheetState
                       onPlus: () => _addOrIncrement(
                         name: fullName,
                         unitPrice: vPrice,
+                        productId: product.id,
                         imageUrl: vImg,
                       ),
                     )

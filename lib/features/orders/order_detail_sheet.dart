@@ -447,13 +447,21 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
                               ),
                             ],
                           ),
-                          const SizedBox(height: 2),
-                          Text(
-                            _order.shortDateLabel,
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              color: XfyColors.inkSecondary,
-                            ),
+                          const SizedBox(height: 3),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                _order.shortDateLabel,
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  color: XfyColors.inkSecondary,
+                                ),
+                              ),
+                              OrderEmitterBadge(order: _order, compact: true),
+                            ],
                           ),
                         ],
                       ),
@@ -1108,6 +1116,10 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
                               ],
                             ),
                           ),
+                        _DetailRow(
+                          label: 'Créée par',
+                          value: _order.displayEmitter,
+                        ),
                         _DetailRow(
                           label: 'Produit(s)',
                           value: _order.produit ?? 'Non renseigné',

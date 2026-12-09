@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
+import '../../data/models/order_model.dart';
 
 class StatusBadge extends StatelessWidget {
   const StatusBadge({
@@ -144,6 +145,97 @@ class CarrierStatusPill extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Pastille indiquant qui a créé la commande (Site, Robot Replito, collaborateur ex: naziha, Manuellement).
+class OrderEmitterBadge extends StatelessWidget {
+  const OrderEmitterBadge({
+    super.key,
+    required this.order,
+    this.compact = true,
+  });
+
+  final OrderModel order;
+  final bool compact;
+
+  ({Color fg, Color bg, IconData icon}) _style() {
+    if (order.isRobotEmitter) {
+      return (
+        fg: const Color(0xFF6D28D9),
+        bg: const Color(0xFFF3E8FF),
+        icon: Icons.smart_toy_outlined,
+      );
+    }
+    if (order.isSiteEmitter) {
+      return (
+        fg: const Color(0xFF0369A1),
+        bg: const Color(0xFFE0F2FE),
+        icon: Icons.public_rounded,
+      );
+    }
+    if (order.isManualEmitter) {
+      return (
+        fg: const Color(0xFF475569),
+        bg: const Color(0xFFF1F5F9),
+        icon: Icons.edit_note_rounded,
+      );
+    }
+    return (
+      fg: const Color(0xFF047857),
+      bg: const Color(0xFFD1FAE5),
+      icon: Icons.person_outline_rounded,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final style = _style();
+    final link = order.cleanEmitterLink;
+    final pill = Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 7 : 9,
+        vertical: compact ? 2.5 : 4,
+      ),
+      decoration: BoxDecoration(
+        color: style.bg,
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(color: style.fg.withValues(alpha: 0.28)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(style.icon, size: compact ? 12 : 13.5, color: style.fg),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(
+              order.displayEmitter,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: style.fg,
+                fontSize: compact ? 10.5 : 11.5,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+          if (link != null) ...[
+            const SizedBox(width: 3),
+            Icon(
+              Icons.open_in_new_rounded,
+              size: compact ? 10.5 : 12,
+              color: style.fg,
+            ),
+          ],
+        ],
+      ),
+    );
+
+    if (link == null) return pill;
+    return GestureDetector(
+      onTap: () => XfyFormatters.launchExternalWeb(link),
+      child: pill,
     );
   }
 }

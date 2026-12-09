@@ -480,9 +480,71 @@ class OrderModel {
     return 'CMD-$id';
   }
 
+  /// Lien externe associé à l'émetteur (page produit, conversation, etc.) si valide.
+  String? get cleanEmitterLink {
+    final l = lien?.trim();
+    if (l == null || l.isEmpty || l.toLowerCase() == 'null') return null;
+    if (l.startsWith('http://') || l.startsWith('https://')) return l;
+    return null;
+  }
+
+  bool get hasEmitterLink => cleanEmitterLink != null;
+
+  /// Valeur nettoyée du champ `emetteur` (qui a créé la commande : Site, Robot, collaborateur, etc.).
+  String get displayEmitter {
+    final raw = emetteur?.trim();
+    if (raw == null ||
+        raw.isEmpty ||
+        raw.toLowerCase() == 'null' ||
+        raw.toLowerCase() == 'non spécifié' ||
+        raw.toLowerCase() == 'non specifie') {
+      return hasEmitterLink ? 'Site' : 'Manuellement';
+    }
+    final lower = raw.toLowerCase();
+    if (lower.contains('replito') ||
+        lower.contains('sales bot') ||
+        lower.contains('chatbot') ||
+        lower.contains('robot')) {
+      if (lower.contains('replito')) return 'Robot (Replito)';
+      return 'Robot';
+    }
+    if (lower.startsWith('manuel -') || lower == 'manuellement' || lower == 'manuel') {
+      return 'Manuellement';
+    }
+    if (lower == 'site') return 'Site';
+    if (lower.startsWith('site ')) {
+      return 'Site${raw.substring(4)}';
+    }
+    return raw;
+  }
+
+  bool get isRobotEmitter {
+    final lower = (emetteur ?? '').trim().toLowerCase();
+    return lower.contains('replito') ||
+        lower.contains('bot') ||
+        lower.contains('robot') ||
+        lower.contains('chatbot') ||
+        lower.contains('ai sales');
+  }
+
+  bool get isSiteEmitter {
+    final lower = displayEmitter.toLowerCase();
+    return lower == 'site' ||
+        lower.startsWith('site ') ||
+        lower.startsWith('site(') ||
+        lower.contains('web') ||
+        lower.contains('boutique') ||
+        lower.contains('storefront');
+  }
+
+  bool get isManualEmitter {
+    final lower = displayEmitter.toLowerCase();
+    return lower == 'manuellement' || lower.startsWith('manuel');
+  }
+
   /// Chaîne concaténée en minuscules pour filtrage O(1) sans allocations répétées.
   String get searchBlob => _cachedSearchBlob ??=
-      '$nom $phoneNumber $displayCode $id ${reference ?? ''} ${produit ?? ''} ${numeroBordereau ?? ''} ${statutIntigo ?? ''} ${deliveryCompany ?? ''} $locationLabel'
+      '$nom $phoneNumber $displayCode $id ${reference ?? ''} ${emetteur ?? ''} $displayEmitter ${produit ?? ''} ${numeroBordereau ?? ''} ${statutIntigo ?? ''} ${deliveryCompany ?? ''} $locationLabel'
           .toLowerCase();
 
   /// Horodatage d'arrivée réel parsé (avec détection heure présente vs date seule).

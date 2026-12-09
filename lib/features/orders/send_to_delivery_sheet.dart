@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../data/models/order_model.dart';
+import '../../data/models/product_model.dart';
 import '../../state/app_state.dart';
 import '../widgets/xfy_image.dart';
 import 'product_picker_sheet.dart';
@@ -49,6 +50,8 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
   bool _productsModified = false;
   bool _loadingProducts = false;
   bool _totalManuallyEdited = false;
+  double _totalOfferSavings = 0;
+  double? _effectiveShippingFee;
 
   List<String> _divisions = [];
   List<String> _cities = [];
@@ -127,16 +130,24 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
     for (final item in parsed) {
       final cleanedName = _cleanInitial(item.name);
       if (cleanedName.isEmpty) continue;
-      final img = _resolveImageForLine(cleanedName);
+      final match = widget.state.resolveCatalogImageMatch(cleanedName);
+      final img = match.imageUrl;
+      final catalogBasePrice = (match.variant != null && match.variant!.price > 0)
+          ? match.variant!.price
+          : ((match.product != null && match.product!.price > 0)
+              ? match.product!.price
+              : _resolveCatalogPriceForLine(cleanedName));
       var unitPrice = item.unitPrice;
       if (unitPrice <= 0) {
-        unitPrice = _resolveCatalogPriceForLine(cleanedName) ?? 0;
+        unitPrice = catalogBasePrice ?? 0;
       }
       _productLines.add(
         OrderProductLineItem(
           name: cleanedName,
           quantity: item.quantity > 0 ? item.quantity : 1,
           unitPrice: unitPrice,
+          baseUnitPrice: catalogBasePrice ?? unitPrice,
+          productId: match.product?.id,
           imageUrl: img,
         ),
       );
@@ -150,9 +161,19 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
     } finally {
       if (mounted) {
         for (final line in _productLines) {
-          line.imageUrl ??= _resolveImageForLine(line.name);
+          final match = widget.state.resolveCatalogImageMatch(line.name);
+          line.imageUrl ??= match.imageUrl;
+          line.productId ??= match.product?.id;
+          final catalogBase = (match.variant != null && match.variant!.price > 0)
+              ? match.variant!.price
+              : ((match.product != null && match.product!.price > 0)
+                  ? match.product!.price
+                  : _resolveCatalogPriceForLine(line.name));
+          if (catalogBase != null && catalogBase > 0) {
+            line.baseUnitPrice = catalogBase;
+          }
           if (line.unitPrice <= 0) {
-            line.unitPrice = _resolveCatalogPriceForLine(line.name) ?? 0;
+            line.unitPrice = catalogBase ?? 0;
           }
         }
         setState(() => _loadingProducts = false);
@@ -192,12 +213,54 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
     return null;
   }
 
+  int _groupQuantityForProduct(int productId) {
+    int sum = 0;
+    for (final l in _productLines) {
+      final prod =
+          OrderBundlePricingHelper.resolveProduct(l, widget.state.products);
+      if (prod?.id == productId) sum += l.quantity;
+    }
+    return sum;
+  }
+
+  double get _currentShippingFee =>
+      _effectiveShippingFee ??
+      widget.order.fraisLivraison ??
+      widget.state.storeSettings?.fraisLivraison ??
+      7.0;
+
+  void _applyBundleTierToLine(
+    OrderProductLineItem line,
+    ProductModel product,
+    ProductBundleOfferModel bundle,
+  ) {
+    if (_isAllLocked) return;
+    final targetTotal = bundle.totalUnits;
+    final otherQty = _groupQuantityForProduct(product.id) - line.quantity;
+    final neededQty = (targetTotal - otherQty).clamp(1, 999);
+    setState(() {
+      line.quantity = neededQty;
+      _productsModified = true;
+      _recalculateTotalFromProducts();
+    });
+  }
+
   void _recalculateTotalFromProducts() {
-    if (_isExchange) return;
-    final sub = _productLines.fold<double>(0, (acc, e) => acc + e.lineTotal);
-    final shipping = widget.order.fraisLivraison ??
+    final pricing = OrderBundlePricingHelper.applyBundleOffers(
+      _productLines,
+      widget.state.products,
+    );
+    _totalOfferSavings = pricing.totalSavings;
+    final defaultShipping = widget.order.fraisLivraison ??
         widget.state.storeSettings?.fraisLivraison ??
         7.0;
+    final shipping =
+        (pricing.freeShippingFromOffers || pricing.allProductsFreeShipping)
+            ? 0.0
+            : defaultShipping;
+    _effectiveShippingFee = shipping;
+    if (_isExchange) return;
+    final sub = pricing.subtotal;
     if (sub > 0) {
       _totalManuallyEdited = false;
       _totalCtrl.text = (sub + shipping).toStringAsFixed(2);
@@ -417,6 +480,10 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
       prix: prixStr,
       total: total,
       manualTotal: isManualTotal,
+      fraisLivraison:
+          _productsModified && _effectiveShippingFee != null
+              ? _effectiveShippingFee
+              : widget.order.fraisLivraison,
       image: updatedPrimaryImg,
       gouvernorat:
           _isClientLocked ? widget.order.gouvernorat : (_selectedGov ?? '').trim(),
@@ -585,6 +652,152 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                 ),
               ),
               const Divider(height: 1),
+              // Barre d'action FIXE EN HAUT (toujours visible sans devoir défiler en bas !)
+              if ((widget.dispatchMode && carriers.isNotEmpty) || !_isAllLocked)
+                Container(
+                  color: XfyColors.surface,
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (widget.dispatchMode && carriers.isNotEmpty)
+                        Row(
+                          children: [
+                            Expanded(
+                              flex: 3,
+                              child: FilledButton.icon(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: XfyColors.primaryVibrant,
+                                  foregroundColor: Colors.white,
+                                  minimumSize: const Size(0, 44),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                  ),
+                                ),
+                                onPressed: _submitting
+                                    ? null
+                                    : () => _submit(andDispatch: true),
+                                icon: _submitting
+                                    ? const SizedBox(
+                                        width: 17,
+                                        height: 17,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2.2,
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                    : const Icon(
+                                        Icons.local_shipping_rounded,
+                                        size: 18,
+                                      ),
+                                label: Text(
+                                  _submitting
+                                      ? 'Envoi...'
+                                      : 'Envoyer (${OrderModel.formatCarrierLabel(_selectedCarrier ?? carriers.first)})',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            if (!_isAllLocked) ...[
+                              const SizedBox(width: 8),
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(0, 44),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                  ),
+                                ),
+                                onPressed: _submitting
+                                    ? null
+                                    : () => _submit(andDispatch: false),
+                                icon: const Icon(Icons.save_outlined, size: 17),
+                                label: const Text(
+                                  'Enregistrer',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        )
+                      else if (!_isAllLocked)
+                        FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: XfyColors.primaryVibrant,
+                            foregroundColor: Colors.white,
+                            minimumSize: const Size.fromHeight(44),
+                          ),
+                          onPressed: _submitting
+                              ? null
+                              : () => _submit(andDispatch: false),
+                          icon: _submitting
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Icon(Icons.save_rounded, size: 19),
+                          label: Text(
+                            _submitting
+                                ? 'Enregistrement...'
+                                : 'Enregistrer les modifications',
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      if (_errorMsg != null) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: XfyColors.roseSoft,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: XfyColors.rose.withValues(alpha: 0.35),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.error_outline_rounded,
+                                color: XfyColors.rose,
+                                size: 17,
+                              ),
+                              const SizedBox(width: 7),
+                              Expanded(
+                                child: Text(
+                                  _errorMsg!,
+                                  style: const TextStyle(
+                                    color: XfyColors.rose,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              if ((widget.dispatchMode && carriers.isNotEmpty) || !_isAllLocked)
+                const Divider(height: 1),
               Expanded(
                 child: Form(
                   key: _formKey,
@@ -1133,13 +1346,25 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                                   final line = entry.value;
                                   final thumb = line.imageUrl ??
                                       _resolveImageForLine(line.name);
+                                  final catalogProd =
+                                      OrderBundlePricingHelper.resolveProduct(
+                                    line,
+                                    widget.state.products,
+                                  );
+                                  final hasSavings = line.appliedSavings > 0.009;
                                   return Container(
                                     margin: const EdgeInsets.only(bottom: 8),
                                     decoration: BoxDecoration(
-                                      color: XfyColors.surface,
+                                      color: line.appliedBundle != null
+                                          ? const Color(0xFFECFDF5)
+                                              .withValues(alpha: 0.45)
+                                          : XfyColors.surface,
                                       borderRadius: BorderRadius.circular(14),
                                       border: Border.all(
-                                        color: XfyColors.border,
+                                        color: line.appliedBundle != null
+                                            ? XfyColors.emerald
+                                                .withValues(alpha: 0.45)
+                                            : XfyColors.border,
                                       ),
                                     ),
                                     child: Column(
@@ -1204,20 +1429,56 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                                                         ),
                                                       ),
                                                       const SizedBox(height: 2),
-                                                      Text(
-                                                        line.unitPrice > 0
-                                                            ? XfyFormatters
-                                                                .formatTnd(
-                                                                line.unitPrice,
-                                                              )
-                                                            : 'Appuyer pour modifier',
-                                                        style: const TextStyle(
-                                                          fontSize: 11.5,
-                                                          color: XfyColors
-                                                              .inkSecondary,
-                                                          fontWeight:
-                                                              FontWeight.w600,
-                                                        ),
+                                                      Wrap(
+                                                        spacing: 6,
+                                                        runSpacing: 2,
+                                                        crossAxisAlignment:
+                                                            WrapCrossAlignment
+                                                                .center,
+                                                        children: [
+                                                          if (hasSavings)
+                                                            Text(
+                                                              XfyFormatters
+                                                                  .formatTnd(
+                                                                line.regularLineTotal,
+                                                              ),
+                                                              style:
+                                                                  const TextStyle(
+                                                                fontSize: 11,
+                                                                color: XfyColors
+                                                                    .inkMuted,
+                                                                decoration:
+                                                                    TextDecoration
+                                                                        .lineThrough,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w600,
+                                                              ),
+                                                            ),
+                                                          Text(
+                                                            line.unitPrice > 0
+                                                                ? XfyFormatters
+                                                                    .formatTnd(
+                                                                    line.unitPrice,
+                                                                  )
+                                                                : 'Appuyer pour modifier',
+                                                            style: TextStyle(
+                                                              fontSize: 11.5,
+                                                              color: hasSavings
+                                                                  ? const Color(
+                                                                      0xFF059669,
+                                                                    )
+                                                                  : XfyColors
+                                                                      .inkSecondary,
+                                                              fontWeight:
+                                                                  hasSavings
+                                                                      ? FontWeight
+                                                                          .w800
+                                                                      : FontWeight
+                                                                          .w600,
+                                                            ),
+                                                          ),
+                                                        ],
                                                       ),
                                                     ],
                                                   ),
@@ -1317,11 +1578,13 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                                                   XfyFormatters.formatTnd(
                                                     line.lineTotal,
                                                   ),
-                                                  style: const TextStyle(
+                                                  style: TextStyle(
                                                     fontSize: 12.5,
                                                     fontWeight: FontWeight.w800,
-                                                    color: XfyColors
-                                                        .primaryVibrant,
+                                                    color: hasSavings
+                                                        ? const Color(0xFF059669)
+                                                        : XfyColors
+                                                            .primaryVibrant,
                                                   ),
                                                 ),
                                               if (!_isAllLocked)
@@ -1352,6 +1615,23 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                                             ],
                                           ),
                                         ),
+                                        if (catalogProd != null &&
+                                            catalogProd.hasActiveBundles)
+                                          OrderLineBundleOfferBar(
+                                            line: line,
+                                            product: catalogProd,
+                                            totalGroupQty:
+                                                _groupQuantityForProduct(
+                                              catalogProd.id,
+                                            ),
+                                            readOnly: _isAllLocked,
+                                            onSelectBundle: (bundle) =>
+                                                _applyBundleTierToLine(
+                                              line,
+                                              catalogProd,
+                                              bundle,
+                                            ),
+                                          ),
                                       ],
                                     ),
                                   );
@@ -1469,8 +1749,11 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                           helperText: _isExchange
                               ? 'Différence à encaisser au client (0 DT possible pour un échange gratuit)'
                               : (_productLines.isNotEmpty
-                                  ? 'Sous-total : ${XfyFormatters.formatTnd(_productLines.fold<double>(0, (s, l) => s + l.lineTotal))} + Livraison : ${XfyFormatters.formatTnd(widget.order.fraisLivraison ?? widget.state.storeSettings?.fraisLivraison ?? 7.0)}'
+                                  ? 'Sous-total : ${XfyFormatters.formatTnd(_productLines.fold<double>(0, (s, l) => s + l.lineTotal))}'
+                                      '${_totalOfferSavings > 0 ? ' (Économie -${XfyFormatters.formatTnd(_totalOfferSavings)})' : ''}'
+                                      ' + Livraison : ${_currentShippingFee == 0 ? 'Gratuite' : XfyFormatters.formatTnd(_currentShippingFee)}'
                                   : null),
+                          helperMaxLines: 2,
                         ),
                         validator: (v) {
                           final val = double.tryParse(
@@ -1501,114 +1784,6 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                           prefixIcon: const Icon(Icons.notes_rounded, size: 20),
                         ),
                       ),
-
-                      if (_errorMsg != null) ...[
-                        const SizedBox(height: 10),
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: XfyColors.roseSoft,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: XfyColors.rose.withValues(alpha: 0.35),
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(
-                                Icons.error_outline_rounded,
-                                color: XfyColors.rose,
-                                size: 19,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  _errorMsg!,
-                                  style: const TextStyle(
-                                    color: XfyColors.rose,
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-
-                      const SizedBox(height: 18),
-                      if (widget.dispatchMode && carriers.isNotEmpty) ...[
-                        FilledButton.icon(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: XfyColors.primaryVibrant,
-                            foregroundColor: Colors.white,
-                            minimumSize: const Size.fromHeight(50),
-                          ),
-                          onPressed: _submitting
-                              ? null
-                              : () => _submit(andDispatch: true),
-                          icon: _submitting
-                              ? const SizedBox(
-                                  width: 19,
-                                  height: 19,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2.3,
-                                    color: Colors.white,
-                                  ),
-                                )
-                              : const Icon(
-                                  Icons.local_shipping_rounded,
-                                  size: 20,
-                                ),
-                          label: Text(
-                            _submitting
-                                ? 'Envoi en cours...'
-                                : (_isAllLocked
-                                    ? 'Envoyer à ${OrderModel.formatCarrierLabel(_selectedCarrier ?? carriers.first)}'
-                                    : 'Enregistrer & Envoyer à ${OrderModel.formatCarrierLabel(_selectedCarrier ?? carriers.first)}'),
-                            style: const TextStyle(fontWeight: FontWeight.w800),
-                          ),
-                        ),
-                        if (!_isAllLocked) ...[
-                          const SizedBox(height: 10),
-                          OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              minimumSize: const Size.fromHeight(44),
-                            ),
-                            onPressed: _submitting
-                                ? null
-                                : () => _submit(andDispatch: false),
-                            icon: const Icon(Icons.save_outlined, size: 18),
-                            label: const Text('Enregistrer les champs seulement'),
-                          ),
-                        ],
-                      ] else if (!_isAllLocked)
-                        FilledButton.icon(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: XfyColors.primaryVibrant,
-                            foregroundColor: Colors.white,
-                            minimumSize: const Size.fromHeight(50),
-                          ),
-                          onPressed: _submitting
-                              ? null
-                              : () => _submit(andDispatch: false),
-                          icon: _submitting
-                              ? const SizedBox(
-                                  width: 19,
-                                  height: 19,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2.3,
-                                    color: Colors.white,
-                                  ),
-                                )
-                              : const Icon(Icons.save_outlined, size: 20),
-                          label: Text(
-                            _submitting
-                                ? 'Enregistrement...'
-                                : 'Enregistrer les modifications',
-                            style: const TextStyle(fontWeight: FontWeight.w800),
-                          ),
-                        ),
                     ],
                   ),
                 ),

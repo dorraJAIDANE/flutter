@@ -54,8 +54,51 @@ class AppState extends ChangeNotifier {
   late final RealtimeOrderWatcher _orderWatcher = RealtimeOrderWatcher(
     api: api,
     onNewOrder: _onRealtimeNewOrder,
+    onOrderUpdated: _onRealtimeOrderUpdated,
     onStatusChanged: () => notifyListeners(),
   );
+
+  int _pendingLocalCreateCount = 0;
+  final Set<int> _localCreatedOrderIds = <int>{};
+  final Map<String, DateTime> _recentLocalOrderSignatures = {};
+
+  String get _currentEmitterName {
+    final uname = user?.username.trim();
+    if (uname != null && uname.isNotEmpty && uname.toLowerCase() != 'null') {
+      return uname;
+    }
+    return 'Manuellement';
+  }
+
+  String _buildLocalOrderSignature(String phone, double total) {
+    final normPhone = XfyFormatters.normalizeTunisianPhone(phone);
+    return '$normPhone|${total.toStringAsFixed(2)}';
+  }
+
+  void _recordLocalOrderSignature(String phone, double total) {
+    final now = DateTime.now();
+    _recentLocalOrderSignatures
+        .removeWhere((_, ts) => now.difference(ts).inSeconds > 15);
+    _recentLocalOrderSignatures[_buildLocalOrderSignature(phone, total)] = now;
+  }
+
+  bool _isLikelySelfCreatedOrder(OrderModel incoming) {
+    if (_localCreatedOrderIds.contains(incoming.id)) return true;
+    final sig = _buildLocalOrderSignature(
+      incoming.phoneNumber,
+      incoming.effectiveTotal,
+    );
+    final ts = _recentLocalOrderSignatures[sig];
+    final matchesRecentSig =
+        ts != null && DateTime.now().difference(ts).inSeconds <= 15;
+    if (matchesRecentSig &&
+        (_pendingLocalCreateCount > 0 ||
+            (incoming.emetteur ?? '').trim().toLowerCase() ==
+                _currentEmitterName.toLowerCase())) {
+      return true;
+    }
+    return false;
+  }
 
   OrderModel? latestIncomingOrder;
   Timer? _incomingBannerTimer;
@@ -708,13 +751,19 @@ class AppState extends ChangeNotifier {
     // Synchroniser immédiatement l'ID avec le service natif pour éviter tout doublon
     _nativeMonitor.syncLastSeenOrderId(order.id);
 
-    if (!orders.any((o) => o.id == order.id)) {
-      orders = [order, ...orders];
-      _recomputePendingCount();
-      ordersVersion++;
+    final isSelfEcho = _isLikelySelfCreatedOrder(order);
+    if (isSelfEcho) {
+      _localCreatedOrderIds.add(order.id);
     }
+
+    _replaceOrInsertOrder(order);
     if (!recentOrders.any((o) => o.id == order.id)) {
       recentOrders = [order, ...recentOrders.take(14)];
+    }
+
+    if (isSelfEcho) {
+      notifyListeners();
+      return;
     }
 
     latestIncomingOrder = order;
@@ -726,6 +775,14 @@ class AppState extends ChangeNotifier {
 
     notifyListeners();
     _notifications.notifyNewOrder(order);
+  }
+
+  void _onRealtimeOrderUpdated(OrderModel incoming) {
+    if (incoming.id <= 0) return;
+    if (orders.any((o) => o.id == incoming.id)) {
+      _replaceOrderInLists(incoming);
+      notifyListeners();
+    }
   }
 
   void dismissIncomingBanner() {
@@ -963,6 +1020,7 @@ class AppState extends ChangeNotifier {
       'ville': ville.trim(),
       'adresse': (adresse ?? '').trim(),
       'commentaire': (commentaire ?? '').trim(),
+      'emetteur': _currentEmitterName,
       'status': 'en_cours',
       'envoyerAIntigo': 'false',
       'color': '#FFFFFF',
@@ -971,15 +1029,26 @@ class AppState extends ChangeNotifier {
       'monthYear': XfyFormatters.currentFrenchMonthYear(nowTunis),
     };
 
-    final created = await api.addOrder(storeId, payload);
-    _orderWatcher.seedKnownOrders([created]);
-    await _nativeMonitor.syncLastSeenOrderId(created.id);
-    orders = [created, ...orders];
-    recentOrders = [created, ...recentOrders.take(9)];
-    _recomputePendingCount();
-    ordersVersion++;
-    notifyListeners();
-    return created;
+    _pendingLocalCreateCount++;
+    _recordLocalOrderSignature(
+      normalizedPhone.isNotEmpty ? normalizedPhone : phone.trim(),
+      totalPrice,
+    );
+    try {
+      final created = await api.addOrder(storeId, payload);
+      _localCreatedOrderIds.add(created.id);
+      _orderWatcher.seedKnownOrders([created]);
+      await _nativeMonitor.syncLastSeenOrderId(created.id);
+      _replaceOrInsertOrder(created);
+      recentOrders = [
+        created,
+        ...recentOrders.where((o) => o.id != created.id).take(14),
+      ];
+      notifyListeners();
+      return created;
+    } finally {
+      if (_pendingLocalCreateCount > 0) _pendingLocalCreateCount--;
+    }
   }
 
   /// Création complète d'une commande multi-produits (100 % alignée sur le tiroir Web `addOrder()`).
@@ -1032,6 +1101,7 @@ class AppState extends ChangeNotifier {
       if (zone != null && zone.trim().isNotEmpty) 'zone': zone.trim(),
       'adresse': (adresse ?? '').trim(),
       'commentaire': (commentaire ?? '').trim(),
+      'emetteur': _currentEmitterName,
       'exchange': exchange,
       'status': 'en_cours',
       'envoyerAIntigo': 'false',
@@ -1041,16 +1111,27 @@ class AppState extends ChangeNotifier {
       'monthYear': XfyFormatters.currentFrenchMonthYear(businessDay),
     };
 
-    final created = await api.addOrder(storeId, payload);
-    _orderWatcher.seedKnownOrders([created]);
-    await _nativeMonitor.syncLastSeenOrderId(created.id);
-    orders = [created, ...orders];
-    recentOrders = [created, ...recentOrders.take(9)];
-    _recomputePendingCount();
-    ordersVersion++;
-    notifyListeners();
-    refreshDashboard();
-    return created;
+    _pendingLocalCreateCount++;
+    _recordLocalOrderSignature(
+      normalizedPhone.isNotEmpty ? normalizedPhone : phone.trim(),
+      total,
+    );
+    try {
+      final created = await api.addOrder(storeId, payload);
+      _localCreatedOrderIds.add(created.id);
+      _orderWatcher.seedKnownOrders([created]);
+      await _nativeMonitor.syncLastSeenOrderId(created.id);
+      _replaceOrInsertOrder(created);
+      recentOrders = [
+        created,
+        ...recentOrders.where((o) => o.id != created.id).take(14),
+      ];
+      notifyListeners();
+      refreshDashboard();
+      return created;
+    } finally {
+      if (_pendingLocalCreateCount > 0) _pendingLocalCreateCount--;
+    }
   }
 
   /// Déplace une ou plusieurs commandes vers une nouvelle date (exact Web `moveSelectedOrdersToDate()`).

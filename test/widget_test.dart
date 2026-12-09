@@ -11,6 +11,7 @@ import 'package:xfy_mobile/data/models/user_model.dart';
 import 'package:xfy_mobile/data/services/order_notification_service.dart';
 import 'package:xfy_mobile/data/services/xfy_api_service.dart';
 import 'package:xfy_mobile/features/orders/order_web_tools.dart';
+import 'package:xfy_mobile/features/orders/product_picker_sheet.dart';
 import 'package:xfy_mobile/features/products/rich_description_controller.dart';
 import 'package:xfy_mobile/features/scanner/scan_qr_screen.dart';
 import 'package:xfy_mobile/state/app_state.dart';
@@ -971,5 +972,213 @@ void main() {
     final payload = edited.copyWith(total: 60.0, manualTotal: true).toUpdatePayload();
     expect(payload['total'], 60.0);
     expect(payload['manualTotal'], isTrue);
+  });
+
+  test('ProductBundleOfferModel and OrderBundlePricingHelper apply exact Web offer formulas', () {
+    // Real DB case #1: rouba (72 DT) with default freeQuantity=1 on FIXED_DISCOUNT tiers
+    final rouba = ProductModel.fromJson({
+      'id': 272,
+      'nom': 'rouba',
+      'price': 72.0,
+      'bundlesEnabled': true,
+      'bundles': [
+        {
+          'id': 'b1',
+          'title': '1 pièce',
+          'quantity': 1,
+          'offerType': 'NO_DISCOUNT',
+          'discountValue': 0,
+          'freeQuantity': 1,
+          'freeShipping': false,
+        },
+        {
+          'id': 'b2',
+          'title': 'Pack 2',
+          'quantity': 2,
+          'offerType': 'FIXED_DISCOUNT',
+          'discountValue': 20,
+          'freeQuantity': 1, // MUST be ignored because offerType != FREE_UNITS
+          'freeShipping': false,
+        },
+        {
+          'id': 'b3',
+          'title': 'Pack 3',
+          'quantity': 3,
+          'offerType': 'FIXED_DISCOUNT',
+          'discountValue': 30,
+          'freeQuantity': 1,
+          'freeShipping': false,
+        },
+      ],
+    });
+
+    expect(rouba.hasActiveBundles, isTrue);
+    expect(rouba.findBundleForQuantity(2)?.totalUnits, 2);
+    expect(rouba.findBundleForQuantity(2)?.calculateFinalSubtotal(72), 124.0);
+    expect(rouba.findBundleForQuantity(2)?.calculateSavings(72), 20.0);
+    expect(rouba.findBundleForQuantity(3)?.calculateFinalSubtotal(72), 186.0);
+    // 1-piece NO_DISCOUNT tier must NOT be surfaced as a promotional shortcut
+    expect(rouba.promotionalBundles(72).map((b) => b.totalUnits).toList(), [2, 3]);
+
+    // Real DB case #2: Tube LED Lumineux (45 DT) with FIXED_PRICE & freeShipping on qty 4
+    final tubeLed = ProductModel.fromJson({
+      'id': 251,
+      'nom': 'Tube LED Lumineux',
+      'price': 45.0,
+      'bundlesEnabled': true,
+      'bundles': [
+        {
+          'id': 't2',
+          'title': '2 pièces',
+          'quantity': 2,
+          'offerType': 'FIXED_PRICE',
+          'discountValue': 80,
+          'freeQuantity': 1,
+          'freeShipping': false,
+        },
+        {
+          'id': 't3',
+          'title': '3 pièces',
+          'quantity': 3,
+          'offerType': 'FIXED_PRICE',
+          'discountValue': 115,
+          'freeQuantity': 1,
+          'freeShipping': false,
+        },
+        {
+          'id': 't4',
+          'title': '4 pièces',
+          'quantity': 4,
+          'offerType': 'FIXED_PRICE',
+          'discountValue': 140,
+          'freeQuantity': 1,
+          'freeShipping': true,
+        },
+      ],
+      'variants': [
+        {'id': '1', 'price': 45.0, 'inStock': 10, 'option1': 'Blanc'},
+        {'id': '2', 'price': 45.0, 'inStock': 10, 'option1': 'Noir'},
+      ],
+    });
+
+    // PERCENTAGE_DISCOUNT, FREE_UNITS, FREE_GIFT verification
+    const pctOffer = ProductBundleOfferModel(
+      quantity: 2,
+      offerType: 'PERCENTAGE_DISCOUNT',
+      discountValue: 15,
+    );
+    expect(pctOffer.calculateFinalSubtotal(100), 170.0);
+
+    const freeUnitsOffer = ProductBundleOfferModel(
+      quantity: 2,
+      offerType: 'FREE_UNITS',
+      freeQuantity: 1,
+    );
+    expect(freeUnitsOffer.totalUnits, 3);
+    expect(freeUnitsOffer.calculateFinalSubtotal(50), 100.0);
+    expect(freeUnitsOffer.calculateSavings(50), 50.0);
+
+    const giftOffer = ProductBundleOfferModel(
+      quantity: 2,
+      offerType: 'FREE_GIFT',
+      discountValue: 10,
+      giftName: 'Pochette',
+    );
+    expect(giftOffer.calculateFinalSubtotal(50), 90.0);
+
+    // Multi-variant grouping: 1 Blanc + 1 Noir of Tube LED -> qty 2 -> 80 DT exact!
+    final catalog = [rouba, tubeLed];
+    final lines = [
+      OrderProductLineItem(
+        name: 'Tube LED Lumineux (Blanc)',
+        quantity: 1,
+        unitPrice: 45,
+        productId: 251,
+      ),
+      OrderProductLineItem(
+        name: 'Tube LED Lumineux (Noir)',
+        quantity: 1,
+        unitPrice: 45,
+        productId: 251,
+      ),
+    ];
+    final res2 = OrderBundlePricingHelper.applyBundleOffers(lines, catalog);
+    expect(res2.subtotal, 80.0);
+    expect(res2.totalSavings, 10.0);
+    expect(res2.freeShippingFromOffers, isFalse);
+
+    // Qty 3 FIXED_PRICE 115 DT -> exact 115.00 DT (no 114.99 rounding drift!)
+    final singleLine = [
+      OrderProductLineItem(
+        name: 'Tube LED Lumineux (Blanc)',
+        quantity: 3,
+        unitPrice: 45,
+        productId: 251,
+      ),
+    ];
+    final res3 = OrderBundlePricingHelper.applyBundleOffers(singleLine, catalog);
+    expect(res3.subtotal, 115.0);
+    expect(singleLine.first.lineTotal, 115.0);
+
+    // Qty 4 -> 140 DT + freeShippingFromOffers = true
+    singleLine.first.quantity = 4;
+    final res4 = OrderBundlePricingHelper.applyBundleOffers(singleLine, catalog);
+    expect(res4.subtotal, 140.0);
+    expect(res4.freeShippingFromOffers, isTrue);
+
+    // Dropping back to qty 1 restores exact base unit price (45 DT)
+    singleLine.first.quantity = 1;
+    final res1 = OrderBundlePricingHelper.applyBundleOffers(singleLine, catalog);
+    expect(res1.subtotal, 45.0);
+    expect(res1.totalSavings, 0.0);
+    expect(res1.freeShippingFromOffers, isFalse);
+  });
+
+  test('OrderModel classifies emitter badges (Site, Robot, Collaborator, Manual) cleanly', () {
+    final bot = OrderModel.fromJson({
+      'id': 1,
+      'nom': 'Client 1',
+      'phoneNumber': '29123456',
+      'status': 'en_cours',
+      'emetteur': 'Replito AI Sales Bot',
+    });
+    expect(bot.isRobotEmitter, isTrue);
+    expect(bot.displayEmitter, 'Robot (Replito)');
+    expect(bot.searchBlob.contains('robot'), isTrue);
+
+    final site = OrderModel.fromJson({
+      'id': 2,
+      'nom': 'Client 2',
+      'phoneNumber': '29123456',
+      'status': 'en_cours',
+      'emetteur': 'site (Mobile)',
+      'lien': 'https://shop.xfy.tn/produit/tube-led',
+    });
+    expect(site.isSiteEmitter, isTrue);
+    expect(site.displayEmitter, 'Site (Mobile)');
+    expect(site.hasEmitterLink, isTrue);
+
+    final collab = OrderModel.fromJson({
+      'id': 3,
+      'nom': 'Client 3',
+      'phoneNumber': '29123456',
+      'status': 'en_cours',
+      'emetteur': 'naziha',
+    });
+    expect(collab.isRobotEmitter, isFalse);
+    expect(collab.isSiteEmitter, isFalse);
+    expect(collab.isManualEmitter, isFalse);
+    expect(collab.displayEmitter, 'naziha');
+    expect(collab.searchBlob.contains('naziha'), isTrue);
+
+    final manual = OrderModel.fromJson({
+      'id': 4,
+      'nom': 'Client 4',
+      'phoneNumber': '29123456',
+      'status': 'en_cours',
+      'emetteur': 'Manuel - Créer une commande XFY',
+    });
+    expect(manual.isManualEmitter, isTrue);
+    expect(manual.displayEmitter, 'Manuellement');
   });
 }
