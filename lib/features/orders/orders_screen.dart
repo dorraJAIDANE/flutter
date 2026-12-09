@@ -652,6 +652,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 showModalBottomSheet(
                   context: context,
                   isScrollControlled: true,
+                  useSafeArea: true,
                   builder: (_) => AddOrderSheet(
                     state: widget.state,
                     initialTargetDate: _activeSingleDay,
@@ -935,6 +936,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                         showModalBottomSheet(
                           context: context,
                           isScrollControlled: true,
+                          useSafeArea: true,
                           builder: (_) => OrderDetailSheet(
                             state: widget.state,
                             order: res.createdExchange!,
@@ -1064,10 +1066,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                   const SizedBox(height: 10),
                               itemBuilder: (context, index) {
                                 final order = visible[index];
-                                final previewSrc = order.captureSource ??
-                                    widget.state.resolveCatalogProductImage(
-                                      order.produit,
-                                    );
+                                final preview =
+                                    widget.state.resolveOrderPreviewImage(order);
                                 final phoneKey =
                                     _normalizePhoneKey(order.phoneNumber);
                                 final dupIds = phoneKey.isEmpty
@@ -1086,11 +1086,12 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                   onDuplicateTap: dupIds.length > 1
                                       ? () => _selectDuplicates(dupIds)
                                       : null,
-                                  previewImageSource: previewSrc,
-                                  isCapturePreview: order.hasCapture,
+                                  previewImageSource: preview.source,
+                                  isCapturePreview: preview.isCapture,
                                   onTap: () => showModalBottomSheet(
                                     context: context,
                                     isScrollControlled: true,
+                                    useSafeArea: true,
                                     builder: (_) => OrderDetailSheet(
                                       state: widget.state,
                                       order: order,
@@ -1122,6 +1123,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                           })>(
                                             context: context,
                                             isScrollControlled: true,
+                                            useSafeArea: true,
                                             builder: (_) => SendToDeliverySheet(
                                               state: widget.state,
                                               order: order,

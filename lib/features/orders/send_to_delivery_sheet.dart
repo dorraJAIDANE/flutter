@@ -40,9 +40,15 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
   late final TextEditingController _zoneTextCtrl;
   late final TextEditingController _commentCtrl;
 
+  final _addressFocus = FocusNode();
+  final _commentFocus = FocusNode();
+  final _addressFieldKey = GlobalKey();
+  final _commentFieldKey = GlobalKey();
+
   final List<OrderProductLineItem> _productLines = [];
   bool _productsModified = false;
   bool _loadingProducts = false;
+  bool _totalManuallyEdited = false;
 
   List<String> _divisions = [];
   List<String> _cities = [];
@@ -74,15 +80,18 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
     _phone2Ctrl = TextEditingController(text: _cleanInitial(o.phone2));
     _initProductLines(o);
     _isExchange = o.isExchangeOrder;
+    _totalManuallyEdited = o.manualTotal;
     _totalCtrl = TextEditingController(
-      text: o.effectiveTotal > 0
+      text: (o.effectiveTotal > 0 || o.manualTotal || _isExchange)
           ? o.effectiveTotal.toStringAsFixed(2)
-          : (_isExchange ? '0.00' : ''),
+          : '',
     );
     _addressCtrl = TextEditingController(text: _cleanInitial(o.adresse));
     _villeTextCtrl = TextEditingController(text: _cleanInitial(o.ville));
     _zoneTextCtrl = TextEditingController(text: _cleanInitial(o.zone));
     _commentCtrl = TextEditingController(text: _cleanInitial(o.commentaire));
+    _addressFocus.addListener(() => _ensureFieldVisible(_addressFieldKey));
+    _commentFocus.addListener(() => _ensureFieldVisible(_commentFieldKey));
 
     _selectedGov = _cleanInitial(o.gouvernorat).isEmpty
         ? null
@@ -151,22 +160,21 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
     }
   }
 
-  String? _resolveImageForLine(String rawName) {
-    final norm = XfyFormatters.stripAccents(rawName.trim());
-    if (norm.isNotEmpty) {
-      for (final p in widget.state.products) {
-        final pNorm = XfyFormatters.stripAccents(p.nom.trim());
-        if (pNorm == norm) {
-          return p.resolvedImageUrl;
-        }
-        for (final v in p.variants) {
-          final vNorm = XfyFormatters.stripAccents('${p.nom} (${v.label})');
-          if (vNorm == norm) {
-            return v.resolvedImageUrl ?? p.resolvedImageUrl;
-          }
-        }
+  void _ensureFieldVisible(GlobalKey fieldKey) {
+    Future<void>.delayed(const Duration(milliseconds: 280), () {
+      final ctx = fieldKey.currentContext;
+      if (mounted && ctx != null && ctx.mounted) {
+        Scrollable.ensureVisible(
+          ctx,
+          alignment: 0.35,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+        );
       }
-    }
+    });
+  }
+
+  String? _resolveImageForLine(String rawName) {
     return widget.state.resolveCatalogProductImage(rawName);
   }
 
@@ -191,6 +199,7 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
         widget.state.storeSettings?.fraisLivraison ??
         7.0;
     if (sub > 0) {
+      _totalManuallyEdited = false;
       _totalCtrl.text = (sub + shipping).toStringAsFixed(2);
     }
   }
@@ -353,6 +362,8 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
     _villeTextCtrl.dispose();
     _zoneTextCtrl.dispose();
     _commentCtrl.dispose();
+    _addressFocus.dispose();
+    _commentFocus.dispose();
     super.dispose();
   }
 
@@ -377,17 +388,36 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
       return widget.order;
     }
 
+    final totalChangedFromOriginal =
+        (total - widget.order.effectiveTotal).abs() > 0.001;
+    final isManualTotal =
+        _totalManuallyEdited || (!_productsModified && totalChangedFromOriginal);
+
+    final normalizedPhone =
+        XfyFormatters.normalizeTunisianPhone(_phoneCtrl.text);
+    final normalizedPhone2 =
+        XfyFormatters.normalizeTunisianPhone(_phone2Ctrl.text);
+    final updatedPrimaryImg = _productsModified && _productLines.isNotEmpty
+        ? (_productLines.first.imageUrl ??
+            _resolveImageForLine(_productLines.first.name))
+        : null;
+
     return widget.order.copyWith(
       nom: _isClientLocked ? widget.order.nom : _nameCtrl.text.trim(),
-      phoneNumber:
-          _isClientLocked ? widget.order.phoneNumber : _phoneCtrl.text.trim(),
+      phoneNumber: _isClientLocked
+          ? widget.order.phoneNumber
+          : (normalizedPhone.isNotEmpty
+              ? normalizedPhone
+              : _phoneCtrl.text.trim()),
       phone2: _isClientLocked
           ? widget.order.phone2
-          : (_phone2Ctrl.text.trim().isEmpty ? null : _phone2Ctrl.text.trim()),
+          : (normalizedPhone2.isEmpty ? null : normalizedPhone2),
       produit: produitStr,
       quantite: quantiteStr,
       prix: prixStr,
       total: total,
+      manualTotal: isManualTotal,
+      image: updatedPrimaryImg,
       gouvernorat:
           _isClientLocked ? widget.order.gouvernorat : (_selectedGov ?? '').trim(),
       ville: _isClientLocked ? widget.order.ville : villeVal,
@@ -475,15 +505,22 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
   Widget build(BuildContext context) {
     final carriers = widget.state.deliveryCompanies;
     final missing = _liveMissingFields();
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
 
-    return DraggableScrollableSheet(
-      expand: false,
-      initialChildSize: 0.92,
-      minChildSize: 0.65,
-      maxChildSize: 0.96,
-      builder: (context, scrollCtrl) {
-        return SafeArea(
-          child: Column(
+    return AnimatedPadding(
+      duration: const Duration(milliseconds: 140),
+      curve: Curves.easeOut,
+      padding: EdgeInsets.only(bottom: bottomInset),
+      child: DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: bottomInset > 0 ? 0.96 : 0.92,
+        minChildSize: 0.60,
+        maxChildSize: 0.96,
+        builder: (context, scrollCtrl) {
+          return SafeArea(
+            top: false,
+            bottom: bottomInset == 0,
+            child: Column(
             children: [
               const SizedBox(height: 10),
               Container(
@@ -555,13 +592,8 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                   child: ListView(
                     controller: scrollCtrl,
                     keyboardDismissBehavior:
-                        ScrollViewKeyboardDismissBehavior.onDrag,
-                    padding: EdgeInsets.fromLTRB(
-                      20,
-                      14,
-                      20,
-                      MediaQuery.of(context).viewInsets.bottom + 24,
-                    ),
+                        ScrollViewKeyboardDismissBehavior.manual,
+                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
                     children: [
                       // Indicateur dynamique champs manquants / prêt
                       if (widget.dispatchMode)
@@ -799,25 +831,29 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                       ),
                       const SizedBox(height: 10),
                       Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Expanded(
                             child: TextFormField(
                               controller: _phoneCtrl,
                               enabled: !_isClientLocked,
                               keyboardType: TextInputType.phone,
+                              inputFormatters: const [
+                                TunisianPhoneInputFormatter(),
+                              ],
+                              scrollPadding:
+                                  const EdgeInsets.fromLTRB(20, 20, 20, 140),
                               decoration: const InputDecoration(
                                 labelText: 'Téléphone *',
-                                hintText: '8 chiffres',
+                                hintText: '8 chiffres (ex: 29123456)',
                                 prefixIcon: Icon(Icons.phone_outlined, size: 20),
                               ),
                               validator: (v) {
                                 if (_isClientLocked) return null;
-                                final digits =
-                                    (v ?? '').replaceAll(RegExp(r'\D'), '');
-                                if (digits.length < 8) {
-                                  return '8 chiffres requis';
-                                }
-                                return null;
+                                return XfyFormatters.validateTunisianPhone(
+                                  v,
+                                  required: true,
+                                );
                               },
                             ),
                           ),
@@ -827,11 +863,24 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                               controller: _phone2Ctrl,
                               enabled: !_isClientLocked,
                               keyboardType: TextInputType.phone,
+                              inputFormatters: const [
+                                TunisianPhoneInputFormatter(),
+                              ],
+                              scrollPadding:
+                                  const EdgeInsets.fromLTRB(20, 20, 20, 140),
                               decoration: const InputDecoration(
                                 labelText: 'Tél. 2 (optionnel)',
+                                hintText: '8 chiffres',
                                 prefixIcon:
                                     Icon(Icons.phone_forwarded_outlined, size: 19),
                               ),
+                              validator: (v) {
+                                if (_isClientLocked) return null;
+                                return XfyFormatters.validateTunisianPhone(
+                                  v,
+                                  required: false,
+                                );
+                              },
                             ),
                           ),
                         ],
@@ -1038,10 +1087,14 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                       const SizedBox(height: 10),
 
                       TextFormField(
+                        key: _addressFieldKey,
                         controller: _addressCtrl,
+                        focusNode: _addressFocus,
                         enabled: !_isClientLocked,
                         maxLines: 2,
                         minLines: 1,
+                        scrollPadding:
+                            const EdgeInsets.fromLTRB(20, 20, 20, 140),
                         decoration: const InputDecoration(
                           labelText: 'Adresse complète *',
                           hintText: 'Rue, immeuble, repère...',
@@ -1401,6 +1454,9 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                       TextFormField(
                         controller: _totalCtrl,
                         enabled: !_isAllLocked,
+                        scrollPadding:
+                            const EdgeInsets.fromLTRB(20, 20, 20, 140),
+                        onChanged: (_) => _totalManuallyEdited = true,
                         keyboardType: const TextInputType.numberWithOptions(
                           decimal: true,
                         ),
@@ -1430,10 +1486,14 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                       ),
                       const SizedBox(height: 10),
                       TextFormField(
+                        key: _commentFieldKey,
                         controller: _commentCtrl,
+                        focusNode: _commentFocus,
                         enabled: !_isClientLocked,
                         maxLines: 2,
                         minLines: 1,
+                        scrollPadding:
+                            const EdgeInsets.fromLTRB(20, 20, 20, 140),
                         decoration: InputDecoration(
                           labelText: _isClientLocked
                               ? 'Commentaire livreur (verrouillé)'
@@ -1555,8 +1615,9 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
               ),
             ],
           ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 }

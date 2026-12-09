@@ -17,6 +17,26 @@ import '../data/services/order_notification_service.dart';
 import '../data/services/realtime_order_watcher.dart';
 import '../data/services/xfy_api_service.dart';
 
+/// Résultat de résolution d'image catalogue (distingue une photo de variante choisie
+/// d'une photo générale de produit).
+class CatalogImageMatch {
+  const CatalogImageMatch({
+    this.imageUrl,
+    this.isVariantMatch = false,
+    this.productBaseImageUrl,
+    this.product,
+    this.variant,
+  });
+
+  final String? imageUrl;
+  final bool isVariantMatch;
+  final String? productBaseImageUrl;
+  final ProductModel? product;
+  final ProductVariantModel? variant;
+
+  static const CatalogImageMatch empty = CatalogImageMatch();
+}
+
 class AppState extends ChangeNotifier {
   AppState({
     XfyApiService? api,
@@ -48,8 +68,8 @@ class AppState extends ChangeNotifier {
   bool get systemNotificationsAllowed => _notifications.systemPermissionGranted;
   bool get isStompConnected => _orderWatcher.isStompConnected;
 
-  // Index O(1) nom produit normalisé -> URL image produit (pour vignettes dans Commandes)
-  Map<String, String> _productImageIndex = const {};
+  // Cache O(1) nom produit/variante normalisé -> CatalogImageMatch (invalidé sur productsVersion)
+  final Map<String, CatalogImageMatch> _catalogImageCache = {};
   int _productImageIndexVersion = -1;
   bool _isSyncingCarrierStatuses = false;
   DateTime? _lastCarrierSyncAt;
@@ -675,19 +695,29 @@ class AppState extends ChangeNotifier {
   }
 
   void _onRealtimeNewOrder(OrderModel incoming) {
-    // Synchroniser immédiatement l'ID avec le service natif pour éviter tout doublon
-    _nativeMonitor.syncLastSeenOrderId(incoming.id);
+    // Si la commande temps réel n'a pas encore d'horodatage, estampiller avec l'heure réelle d'arrivée (Tunisie)
+    final order =
+        (incoming.timestamp == null || incoming.timestamp!.trim().isEmpty)
+            ? incoming.copyWith(
+                timestamp: XfyFormatters.formatBackendIso(
+                  XfyFormatters.nowTunis(),
+                ),
+              )
+            : incoming;
 
-    if (!orders.any((o) => o.id == incoming.id)) {
-      orders = [incoming, ...orders];
+    // Synchroniser immédiatement l'ID avec le service natif pour éviter tout doublon
+    _nativeMonitor.syncLastSeenOrderId(order.id);
+
+    if (!orders.any((o) => o.id == order.id)) {
+      orders = [order, ...orders];
       _recomputePendingCount();
       ordersVersion++;
     }
-    if (!recentOrders.any((o) => o.id == incoming.id)) {
-      recentOrders = [incoming, ...recentOrders.take(14)];
+    if (!recentOrders.any((o) => o.id == order.id)) {
+      recentOrders = [order, ...recentOrders.take(14)];
     }
 
-    latestIncomingOrder = incoming;
+    latestIncomingOrder = order;
     _incomingBannerTimer?.cancel();
     _incomingBannerTimer = Timer(const Duration(seconds: 6), () {
       latestIncomingOrder = null;
@@ -695,7 +725,7 @@ class AppState extends ChangeNotifier {
     });
 
     notifyListeners();
-    _notifications.notifyNewOrder(incoming);
+    _notifications.notifyNewOrder(order);
   }
 
   void dismissIncomingBanner() {
@@ -918,15 +948,13 @@ class AppState extends ChangeNotifier {
       throw ApiException('Aucune boutique sélectionnée.');
     }
 
-    final now = DateTime.now();
-    String pad2(int n) => n.toString().padLeft(2, '0');
-    String pad3(int n) => n.toString().padLeft(3, '0');
-    final localIso =
-        '${now.year}-${pad2(now.month)}-${pad2(now.day)}T${pad2(now.hour)}:${pad2(now.minute)}:${pad2(now.second)}.${pad3(now.millisecond)}';
+    final nowTunis = XfyFormatters.nowTunis();
+    final localIso = XfyFormatters.formatBackendIso(nowTunis);
+    final normalizedPhone = XfyFormatters.normalizeTunisianPhone(phone);
 
     final payload = <String, dynamic>{
       'nom': clientName.trim(),
-      'phoneNumber': phone.trim(),
+      'phoneNumber': normalizedPhone.isNotEmpty ? normalizedPhone : phone.trim(),
       'produit': productName.trim(),
       'quantite': quantity.toString(),
       'prix': totalPrice.toStringAsFixed(2),
@@ -939,8 +967,8 @@ class AppState extends ChangeNotifier {
       'envoyerAIntigo': 'false',
       'color': '#FFFFFF',
       'timestamp': localIso,
-      'dayMonth': XfyFormatters.currentDayMonth(now),
-      'monthYear': XfyFormatters.currentFrenchMonthYear(now),
+      'dayMonth': XfyFormatters.currentDayMonth(nowTunis),
+      'monthYear': XfyFormatters.currentFrenchMonthYear(nowTunis),
     };
 
     final created = await api.addOrder(storeId, payload);
@@ -968,6 +996,7 @@ class AppState extends ChangeNotifier {
     String? zone,
     String? adresse,
     String? commentaire,
+    String? imageUrl,
     bool exchange = false,
     DateTime? targetDate,
   }) async {
@@ -976,22 +1005,28 @@ class AppState extends ChangeNotifier {
       throw ApiException('Aucune boutique sélectionnée.');
     }
 
-    final dt = targetDate ?? DateTime.now();
-    String pad2(int n) => n.toString().padLeft(2, '0');
-    String pad3(int n) => n.toString().padLeft(3, '0');
-    final localIso =
-        '${dt.year}-${pad2(dt.month)}-${pad2(dt.day)}T${pad2(dt.hour)}:${pad2(dt.minute)}:${pad2(dt.second)}.${pad3(dt.millisecond)}';
+    // Heure réelle d'arrivée/création en Tunisie (JAMAIS 00:00:00 depuis un filtre de jour !)
+    final nowTunis = XfyFormatters.nowTunis();
+    final localIso = XfyFormatters.formatBackendIso(nowTunis);
+    final businessDay = targetDate ?? nowTunis;
+    final normalizedPhone = XfyFormatters.normalizeTunisianPhone(phone);
+    final normalizedPhone2 =
+        phone2 != null ? XfyFormatters.normalizeTunisianPhone(phone2) : '';
+    final resolvedImg = (imageUrl != null && imageUrl.trim().isNotEmpty)
+        ? imageUrl.trim()
+        : (items.isNotEmpty ? resolveCatalogProductImage(items.first.name) : null);
 
     final payload = <String, dynamic>{
       'nom': clientName.trim(),
-      'phoneNumber': phone.trim(),
-      if (phone2 != null && phone2.trim().isNotEmpty) 'phone2': phone2.trim(),
+      'phoneNumber': normalizedPhone.isNotEmpty ? normalizedPhone : phone.trim(),
+      if (normalizedPhone2.isNotEmpty) 'phone2': normalizedPhone2,
       'produit': items.map((e) => e.name.trim()).join('; '),
       'quantite': items.map((e) => e.quantity.toString()).join('; '),
       'prix': items.map((e) => e.unitPrice.toStringAsFixed(2)).join('; '),
       'total': total,
       'manualTotal': manualTotal,
       'fraisLivraison': ?fraisLivraison,
+      if (resolvedImg != null && resolvedImg.isNotEmpty) 'image': resolvedImg,
       'gouvernorat': gouvernorat.trim(),
       'ville': ville.trim(),
       if (zone != null && zone.trim().isNotEmpty) 'zone': zone.trim(),
@@ -1002,8 +1037,8 @@ class AppState extends ChangeNotifier {
       'envoyerAIntigo': 'false',
       'color': '#FFFFFF',
       'timestamp': localIso,
-      'dayMonth': XfyFormatters.currentDayMonth(dt),
-      'monthYear': XfyFormatters.currentFrenchMonthYear(dt),
+      'dayMonth': XfyFormatters.currentDayMonth(businessDay),
+      'monthYear': XfyFormatters.currentFrenchMonthYear(businessDay),
     };
 
     final created = await api.addOrder(storeId, payload);
@@ -1451,41 +1486,397 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// Résout instantanément (O(1)) la photo d'un produit depuis le catalogue chargé.
-  String? resolveCatalogProductImage(String? rawProductName) {
-    if (rawProductName == null || rawProductName.trim().isEmpty) return null;
-    if (_productImageIndexVersion != productsVersion) {
-      final map = <String, String>{};
-      for (final p in products) {
-        final img = p.imageUrl?.trim();
-        if (img == null || img.isEmpty || img == 'null') continue;
-        final key = XfyFormatters.stripAccents(p.nom.trim());
-        map.putIfAbsent(key, () => img);
+  static final RegExp _offerBracketRe =
+      RegExp(r'\[\s*(?:offre|\+\s*cadeau)[^\]]*\]', caseSensitive: false);
+  static final RegExp _multiSpaceRe = RegExp(r'\s+');
+  static final RegExp _sepCleanupRe = RegExp(r'[:\-–—/|,()]+');
+
+  static String _normCatalogText(String raw) {
+    final stripped = raw.replaceAll(_offerBracketRe, ' ');
+    return XfyFormatters.stripAccents(stripped)
+        .replaceAll(_multiSpaceRe, ' ')
+        .trim();
+  }
+
+  static bool _containsWholePhrase(String haystack, String needle) {
+    if (needle.isEmpty) return false;
+    final pattern = RegExp(
+      '(^|[\\s(/\\-:,+])${RegExp.escape(needle)}(\$|[\\s)/\\-:,+])',
+    );
+    return pattern.hasMatch(haystack);
+  }
+
+  /// Correspondance tolérante sur accords français courants (ex: Noir / Noire, Blanc / Blanche, Vert / Verte).
+  static bool _containsFrenchColorStem(String haystack, String needle) {
+    if (needle.length < 3) return false;
+    const aliases = <String, List<String>>{
+      'noir': ['noire', 'noirs', 'noires'],
+      'noire': ['noir', 'noirs', 'noires'],
+      'blanc': ['blanche', 'blancs', 'blanches'],
+      'blanche': ['blanc', 'blancs', 'blanches'],
+      'bleu': ['bleue', 'bleus', 'bleues'],
+      'bleue': ['bleu', 'bleus', 'bleues'],
+      'vert': ['verte', 'verts', 'vertes'],
+      'verte': ['vert', 'verts', 'vertes'],
+      'gris': ['grise', 'grises'],
+      'grise': ['gris', 'grises'],
+      'violet': ['violette', 'violets', 'violettes'],
+      'violette': ['violet', 'violets', 'violettes'],
+      'dore': ['doree', 'dores', 'dorees'],
+      'doree': ['dore', 'dores', 'dorees'],
+      'rose': ['roses'],
+      'rouge': ['rouges'],
+      'jaune': ['jaunes'],
+      'beige': ['beiges'],
+      'marron': ['marrons'],
+    };
+    final alts = aliases[needle];
+    if (alts != null) {
+      for (final alt in alts) {
+        if (_containsWholePhrase(haystack, alt)) return true;
       }
-      _productImageIndex = map;
+    }
+    return false;
+  }
+
+  static List<String> _variantOptionTokens(ProductVariantModel v) {
+    final opts = <String>[];
+    for (final raw in [v.option1, v.option2, v.option3]) {
+      final t = _normCatalogText(raw ?? '');
+      if (t.isNotEmpty && t != 'null') {
+        opts.add(t);
+      }
+    }
+    if (opts.isEmpty) {
+      final vn = _normCatalogText(v.variantName ?? '');
+      if (vn.isNotEmpty && vn != 'null') {
+        for (final part in vn.split(RegExp(r'[/,]'))) {
+          final p = part.trim();
+          if (p.isNotEmpty) opts.add(p);
+        }
+      }
+    }
+    return opts;
+  }
+
+  static ProductVariantModel? _matchVariantForProduct(
+    ProductModel product,
+    String normFull,
+    String remainder,
+  ) {
+    if (product.variants.isEmpty) return null;
+
+    final cleanRem = remainder
+        .replaceAll(_sepCleanupRe, ' ')
+        .replaceAll(_multiSpaceRe, ' ')
+        .trim();
+
+    ProductVariantModel? best;
+    int bestScore = 0;
+
+    for (final v in product.variants) {
+      int score = 0;
+
+      // 1. Correspondance exacte sur le nom complet de la variante si fourni par l'API
+      final vFullName = _normCatalogText(v.productName ?? '');
+      if (vFullName.isNotEmpty && vFullName == normFull) {
+        score = 2000 + vFullName.length;
+      }
+
+      // 2. Correspondance exacte sur slug (ex: "couleur rose", "coleurs noir"), label ou SKU
+      final vSlug = _normCatalogText(v.slug ?? '')
+          .replaceAll(_sepCleanupRe, ' ')
+          .replaceAll(_multiSpaceRe, ' ')
+          .trim();
+      final vLabel = _normCatalogText(v.label)
+          .replaceAll(_sepCleanupRe, ' ')
+          .replaceAll(_multiSpaceRe, ' ')
+          .trim();
+      final vSku = _normCatalogText(v.sku ?? '');
+
+      if (score == 0 && cleanRem.isNotEmpty) {
+        if (vSlug.isNotEmpty && cleanRem == vSlug) {
+          score = 1200 + vSlug.length;
+        } else if (vLabel.isNotEmpty && cleanRem == vLabel) {
+          score = 1150 + vLabel.length;
+        } else if (vSku.isNotEmpty &&
+            (cleanRem == vSku || _containsWholePhrase(cleanRem, vSku))) {
+          score = 1050 + vSku.length;
+        }
+      }
+
+      // 3. Correspondance sur les options de la variante (option1 / option2 / option3 / variantName)
+      if (score == 0 && cleanRem.isNotEmpty) {
+        final opts = _variantOptionTokens(v);
+        if (opts.isNotEmpty) {
+          int exactMatches = 0;
+          int fuzzyMatches = 0;
+          int matchedChars = 0;
+          for (final opt in opts) {
+            final cleanOpt = opt
+                .replaceAll(_sepCleanupRe, ' ')
+                .replaceAll(_multiSpaceRe, ' ')
+                .trim();
+            if (cleanOpt.isEmpty) continue;
+            if (_containsWholePhrase(cleanRem, cleanOpt)) {
+              exactMatches++;
+              matchedChars += cleanOpt.length;
+            } else if (_containsFrenchColorStem(cleanRem, cleanOpt)) {
+              fuzzyMatches++;
+              matchedChars += cleanOpt.length;
+            }
+          }
+          final totalMatches = exactMatches + fuzzyMatches;
+          if (totalMatches == opts.length) {
+            // TOUTES les options de cette variante correspondent !
+            score = 600 +
+                exactMatches * 120 +
+                fuzzyMatches * 80 +
+                matchedChars * 5;
+          } else if (totalMatches > 0) {
+            // Correspondance partielle (score volontairement inférieur à toute correspondance complète)
+            score = 120 +
+                exactMatches * 45 +
+                fuzzyMatches * 25 +
+                matchedChars * 2;
+          }
+        }
+      }
+
+      // 4. Fallback : vérifier `vSlug` ou `vLabel` comme sous-expression entière dans le reste
+      if (score == 0 && cleanRem.isNotEmpty) {
+        if (vSlug.length >= 3 && _containsWholePhrase(cleanRem, vSlug)) {
+          score = 520 + vSlug.length * 4;
+        } else if (vLabel.length >= 2 &&
+            _containsWholePhrase(cleanRem, vLabel)) {
+          score = 500 + vLabel.length * 4;
+        }
+      }
+
+      // Bonus léger si cette variante dispose de sa propre photo distincte
+      if (score > 0 && v.resolvedImageUrl != null) {
+        score += 10;
+      }
+
+      if (score > bestScore) {
+        bestScore = score;
+        best = v;
+      }
+    }
+
+    return bestScore > 0 ? best : null;
+  }
+
+  /// Résolution pure (testable unitairement) de la photo de la **variante choisie**
+  /// (prioritaire) ou du produit de base depuis le catalogue.
+  static CatalogImageMatch resolveCatalogImageFromProducts(
+    List<ProductModel> catalog,
+    String? rawProductName,
+  ) {
+    if (rawProductName == null || rawProductName.trim().isEmpty || catalog.isEmpty) {
+      return CatalogImageMatch.empty;
+    }
+
+    final firstSegment = rawProductName.split(';').first.trim();
+    final normFull = _normCatalogText(firstSegment);
+    if (normFull.isEmpty) return CatalogImageMatch.empty;
+
+    // 1. Passe rapide : correspondance exacte sur `variant.productName` ou `nom (variante)` / `nom slug`
+    for (final p in catalog) {
+      final pNorm = _normCatalogText(p.nom);
+      if (pNorm.isEmpty) continue;
+      for (final v in p.variants) {
+        final vFull = _normCatalogText(v.productName ?? '');
+        final vParen = _normCatalogText('${p.nom} (${v.label})');
+        final vSpace = _normCatalogText('${p.nom} ${v.label}');
+        final vSlugFull = (v.slug != null && v.slug!.trim().isNotEmpty)
+            ? _normCatalogText('${p.nom} ${v.slug}')
+            : '';
+        if (normFull == vFull ||
+            normFull == vParen ||
+            normFull == vSpace ||
+            (vSlugFull.isNotEmpty && normFull == vSlugFull)) {
+          final vImg = v.resolvedImageUrl;
+          final baseImg = p.resolvedImageUrl;
+          return CatalogImageMatch(
+            imageUrl: vImg ?? baseImg,
+            isVariantMatch: vImg != null,
+            productBaseImageUrl: baseImg,
+            product: p,
+            variant: v,
+          );
+        }
+      }
+    }
+
+    // 2. Identifier le meilleur produit (préfixe le plus long > inclusion la plus longue)
+    ProductModel? bestProduct;
+    String bestPNorm = '';
+    int bestProdRank = 0;
+
+    for (final p in catalog) {
+      final pNorm = _normCatalogText(p.nom);
+      if (pNorm.length < 2) continue;
+
+      int rank = 0;
+      if (normFull == pNorm) {
+        rank = 10000 + pNorm.length;
+      } else if (normFull.startsWith('$pNorm ') ||
+          normFull.startsWith('$pNorm(') ||
+          normFull.startsWith('$pNorm-') ||
+          normFull.startsWith('$pNorm/')) {
+        rank = 5000 + pNorm.length;
+      } else if (pNorm.length >= 3 && normFull.contains(pNorm)) {
+        rank = 2000 + pNorm.length;
+      } else if (normFull.length >= 4 && pNorm.contains(normFull)) {
+        rank = 500 + normFull.length;
+      }
+
+      if (rank > bestProdRank) {
+        bestProdRank = rank;
+        bestProduct = p;
+        bestPNorm = pNorm;
+      }
+    }
+
+    if (bestProduct == null) return CatalogImageMatch.empty;
+
+    final baseImg = bestProduct.resolvedImageUrl;
+
+    // 3. Si le produit a des variantes et que le nom commande précise une variante, résoudre la photo de variante !
+    if (bestProduct.variants.isNotEmpty && normFull != bestPNorm) {
+      String remainder;
+      if (normFull.startsWith(bestPNorm)) {
+        remainder = normFull.substring(bestPNorm.length).trim();
+      } else {
+        remainder = normFull.replaceFirst(bestPNorm, ' ').trim();
+      }
+
+      final matchedVariant =
+          _matchVariantForProduct(bestProduct, normFull, remainder);
+      if (matchedVariant != null) {
+        final vImg = matchedVariant.resolvedImageUrl;
+        return CatalogImageMatch(
+          imageUrl: vImg ?? baseImg,
+          isVariantMatch: vImg != null,
+          productBaseImageUrl: baseImg,
+          product: bestProduct,
+          variant: matchedVariant,
+        );
+      }
+    }
+
+    return CatalogImageMatch(
+      imageUrl: baseImg,
+      isVariantMatch: false,
+      productBaseImageUrl: baseImg,
+      product: bestProduct,
+    );
+  }
+
+  /// Détermine si `order.captureSource` est une vraie capture client (base64 ou upload capture)
+  /// plutôt qu'une photo produit/variante du catalogue (`/uploads/categories/`, `/uploads/produits/`).
+  static bool isCustomerCaptureSource(OrderModel order) {
+    final b64 = order.imageBase64?.trim();
+    if (b64 != null && b64.isNotEmpty && b64.toLowerCase() != 'null') {
+      return true;
+    }
+    final src = order.captureSource?.trim();
+    if (src == null || src.isEmpty) return false;
+    if (src.startsWith('data:image/')) return true;
+    final lower = src.toLowerCase();
+    if (lower.contains('/uploads/categories/') ||
+        lower.contains('/uploads/produits/') ||
+        lower.contains('/uploads/products/')) {
+      return false;
+    }
+    return lower.contains('capture') || lower.contains('screenshot');
+  }
+
+  /// Résout la photo principale à afficher sur une carte commande :
+  /// 1. Vraie capture client (base64 / capture) si présente
+  /// 2. Photo exacte de la **variante choisie** dans le catalogue (prioritaire sur une photo produit générale !)
+  /// 3. Fallback sur `order.captureSource` puis photo produit de base.
+  static ({String? source, bool isCapture, CatalogImageMatch match})
+      resolveOrderPreviewImageFromProducts(
+    List<ProductModel> catalog,
+    OrderModel order,
+  ) {
+    final firstItemName = order.parsedLineItems.isNotEmpty
+        ? order.parsedLineItems.first.name
+        : order.produit;
+    final match = resolveCatalogImageFromProducts(catalog, firstItemName);
+
+    if (isCustomerCaptureSource(order) && order.captureSource != null) {
+      return (source: order.captureSource, isCapture: true, match: match);
+    }
+
+    if (match.isVariantMatch && match.imageUrl != null) {
+      return (source: match.imageUrl, isCapture: false, match: match);
+    }
+
+    final fallbackCapture = order.captureSource;
+    if (fallbackCapture != null && fallbackCapture.isNotEmpty) {
+      return (
+        source: fallbackCapture,
+        isCapture: isCustomerCaptureSource(order),
+        match: match,
+      );
+    }
+
+    return (source: match.imageUrl, isCapture: false, match: match);
+  }
+
+  /// Résout avec cache O(1) la photo de variante ou produit pour un libellé de ligne commande.
+  CatalogImageMatch resolveCatalogImageMatch(String? rawProductName) {
+    if (rawProductName == null || rawProductName.trim().isEmpty) {
+      return CatalogImageMatch.empty;
+    }
+    if (_productImageIndexVersion != productsVersion) {
+      _catalogImageCache.clear();
       _productImageIndexVersion = productsVersion;
     }
-    if (_productImageIndex.isEmpty) return null;
-
-    // Nettoyer d'éventuels suffixes de variante/offre ex: "Robe Noir [Offre: ...]" ou "Robe (M)"
-    final cleaned = rawProductName
-        .split(';')
-        .first
-        .replaceAll(RegExp(r'\[Offre:[^\]]*\]', caseSensitive: false), '')
-        .trim();
-    final norm = XfyFormatters.stripAccents(cleaned);
-    if (norm.isEmpty) return null;
-
-    final exact = _productImageIndex[norm];
-    if (exact != null) return exact;
-
-    for (final entry in _productImageIndex.entries) {
-      if (entry.key.length >= 3 &&
-          (norm.contains(entry.key) || entry.key.contains(norm))) {
-        return entry.value;
-      }
+    final key = rawProductName.trim();
+    final cached = _catalogImageCache[key];
+    if (cached != null) return cached;
+    final resolved = resolveCatalogImageFromProducts(products, key);
+    if (products.isNotEmpty) {
+      _catalogImageCache[key] = resolved;
     }
-    return null;
+    return resolved;
+  }
+
+  /// Résout instantanément la photo de la variante choisie (ou du produit) depuis le catalogue chargé.
+  String? resolveCatalogProductImage(String? rawProductName) {
+    return resolveCatalogImageMatch(rawProductName).imageUrl;
+  }
+
+  /// Résout la photo principale à afficher sur une carte de commande (variante choisie prioritaire).
+  ({String? source, bool isCapture, CatalogImageMatch match})
+      resolveOrderPreviewImage(OrderModel order) {
+    final firstItemName = order.parsedLineItems.isNotEmpty
+        ? order.parsedLineItems.first.name
+        : order.produit;
+    final match = resolveCatalogImageMatch(firstItemName);
+
+    if (isCustomerCaptureSource(order) && order.captureSource != null) {
+      return (source: order.captureSource, isCapture: true, match: match);
+    }
+
+    if (match.isVariantMatch && match.imageUrl != null) {
+      return (source: match.imageUrl, isCapture: false, match: match);
+    }
+
+    final fallbackCapture = order.captureSource;
+    if (fallbackCapture != null && fallbackCapture.isNotEmpty) {
+      return (
+        source: fallbackCapture,
+        isCapture: isCustomerCaptureSource(order),
+        match: match,
+      );
+    }
+
+    return (source: match.imageUrl, isCapture: false, match: match);
   }
 
   /// Crée un nouveau produit sur le backend XFY puis recharge le catalogue.

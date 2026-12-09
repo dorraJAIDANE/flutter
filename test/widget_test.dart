@@ -13,6 +13,7 @@ import 'package:xfy_mobile/data/services/xfy_api_service.dart';
 import 'package:xfy_mobile/features/orders/order_web_tools.dart';
 import 'package:xfy_mobile/features/products/rich_description_controller.dart';
 import 'package:xfy_mobile/features/scanner/scan_qr_screen.dart';
+import 'package:xfy_mobile/state/app_state.dart';
 
 void main() {
   test('formatTnd formats dinars cleanly', () {
@@ -140,10 +141,11 @@ void main() {
       'En cours',
       'Pas de réponse',
       'Confirmée',
-      'Traitée',
+      'À emballer',
       'Encaissée',
       'Annulée',
     ]);
+    expect(XfyFormatters.normalizeStatus('À emballer'), 'traitee');
     expect(XfyFormatters.statuses.last.key, 'retournee');
     expect(XfyFormatters.statuses.last.label, 'Retournée');
   });
@@ -704,5 +706,261 @@ void main() {
     );
     expect(shippedExchange.isLockedForEdit, isTrue);
     expect(shippedExchange.canDispatchToCarrier, isFalse);
+  });
+
+  test('Tunisian phone validation enforces exact 8 valid digits', () {
+    // Valid Tunisian mobile & landline prefixes: 2, 3, 4, 5, 7, 9
+    for (final valid in [
+      '29123456',
+      '31123456',
+      '46823208',
+      '53973409',
+      '71234567',
+      '98566231',
+      '+216 29 123 456',
+      '0021653973409',
+    ]) {
+      expect(XfyFormatters.isValidTunisianPhone(valid), isTrue, reason: valid);
+      expect(
+        XfyFormatters.validateTunisianPhone(valid, required: true),
+        isNull,
+        reason: valid,
+      );
+    }
+
+    // Invalid lengths, prefixes, and characters
+    for (final invalid in [
+      '',
+      '1234567', // 7 digits
+      '291234567', // 9 digits
+      '01234567', // prefix 0 invalid
+      '11234567', // prefix 1 invalid
+      '61234567', // prefix 6 invalid
+      '81234567', // prefix 8 invalid
+      '2912abcd', // letters
+    ]) {
+      expect(
+        XfyFormatters.validateTunisianPhone(invalid, required: true),
+        isNotNull,
+        reason: invalid,
+      );
+    }
+
+    // Optional phone2 allows empty, rejects invalid
+    expect(XfyFormatters.validateTunisianPhone('', required: false), isNull);
+    expect(
+      XfyFormatters.validateTunisianPhone('1234', required: false),
+      isNotNull,
+    );
+
+    // Input formatter strips +216 and clips to 8 digits
+    const formatter = TunisianPhoneInputFormatter();
+    final pasted = formatter.formatEditUpdate(
+      TextEditingValue.empty,
+      const TextEditingValue(text: '+216 53 973 409'),
+    );
+    expect(pasted.text, '53973409');
+  });
+
+  test('Variant photo resolver selects chosen variant photo over general product photo', () {
+    const catalog = [
+      ProductModel(
+        id: 72,
+        nom: 'Écouteur Bluetooth Ultrapods Max',
+        price: 29,
+        imageUrl: 'https://xfy.tn/uploads/categories/general_bleu.webp',
+        variants: [
+          ProductVariantModel(
+            id: '89',
+            price: 29,
+            stock: 50,
+            variantName: 'Bleu',
+            option1: 'Bleu',
+            imageUrl: 'https://xfy.tn/uploads/categories/general_bleu.webp',
+            hasOwnVariantImage: true,
+          ),
+          ProductVariantModel(
+            id: '92',
+            price: 29,
+            stock: 50,
+            variantName: 'Rose',
+            option1: 'Rose',
+            imageUrl: 'https://xfy.tn/uploads/categories/variant_rose.webp',
+            hasOwnVariantImage: true,
+          ),
+          ProductVariantModel(
+            id: '90',
+            price: 29,
+            stock: 50,
+            variantName: 'Noir',
+            option1: 'Noir',
+            imageUrl: 'https://xfy.tn/uploads/categories/variant_noir.webp',
+            hasOwnVariantImage: true,
+          ),
+        ],
+      ),
+      ProductModel(
+        id: 99,
+        nom: 'ÉCOUTEURS AIRPODS',
+        price: 45,
+        imageUrl: 'https://xfy.tn/uploads/categories/airpods_general.webp',
+        variants: [
+          ProductVariantModel(
+            id: '101',
+            price: 40,
+            stock: 10,
+            variantName: 'Airpods pro',
+            option1: 'Airpods pro',
+            imageUrl: 'https://xfy.tn/uploads/categories/airpods_pro.webp',
+            hasOwnVariantImage: true,
+          ),
+          ProductVariantModel(
+            id: '102',
+            price: 45,
+            stock: 10,
+            variantName: 'Airpods pro 2',
+            option1: 'Airpods pro 2',
+            imageUrl: 'https://xfy.tn/uploads/categories/airpods_pro_2.webp',
+            hasOwnVariantImage: true,
+          ),
+        ],
+      ),
+      ProductModel(
+        id: 150,
+        nom: 'T-Shirt Coton',
+        price: 35,
+        imageUrl: 'https://xfy.tn/uploads/categories/tshirt_general.webp',
+        variants: [
+          ProductVariantModel(
+            id: '201',
+            price: 35,
+            stock: 5,
+            option1: 'Noir',
+            option2: 'M',
+            imageUrl: 'https://xfy.tn/uploads/categories/tshirt_noir_m.webp',
+            hasOwnVariantImage: true,
+          ),
+          ProductVariantModel(
+            id: '202',
+            price: 35,
+            stock: 5,
+            option1: 'Noir',
+            option2: 'XL',
+            imageUrl: 'https://xfy.tn/uploads/categories/tshirt_noir_xl.webp',
+            hasOwnVariantImage: true,
+          ),
+        ],
+      ),
+    ];
+
+    // 1. Storefront format: "couleur Rose"
+    final roseMatch = AppState.resolveCatalogImageFromProducts(
+      catalog,
+      'Écouteur Bluetooth Ultrapods Max couleur Rose',
+    );
+    expect(roseMatch.isVariantMatch, isTrue);
+    expect(
+      roseMatch.imageUrl,
+      'https://xfy.tn/uploads/categories/variant_rose.webp',
+    );
+
+    // 2. Mobile picker format: "(Noir)" and French feminine "Couleur Noire"
+    final noirParen = AppState.resolveCatalogImageFromProducts(
+      catalog,
+      'Écouteur Bluetooth Ultrapods Max (Noir)',
+    );
+    expect(
+      noirParen.imageUrl,
+      'https://xfy.tn/uploads/categories/variant_noir.webp',
+    );
+    final noireMatch = AppState.resolveCatalogImageFromProducts(
+      catalog,
+      'Écouteur Bluetooth Ultrapods Max Couleur Noire',
+    );
+    expect(
+      noireMatch.imageUrl,
+      'https://xfy.tn/uploads/categories/variant_noir.webp',
+    );
+
+    // 3. Replito order whose order.image was wrongly set to general/fallback photo -> variant photo MUST win!
+    final airpodsOrder = OrderModel.fromJson({
+      'id': 8571,
+      'nom': 'Ali',
+      'phoneNumber': '54723210',
+      'status': 'en_cours',
+      'produit': 'ÉCOUTEURS AIRPODS Edition Airpods pro 2',
+      'image': 'https://xfy.tn/uploads/categories/airpods_general.webp',
+    });
+    final preview =
+        AppState.resolveOrderPreviewImageFromProducts(catalog, airpodsOrder);
+    expect(preview.isCapture, isFalse);
+    expect(
+      preview.source,
+      'https://xfy.tn/uploads/categories/airpods_pro_2.webp',
+    );
+
+    // 4. Multi-option variant with [Offre: ...] suffix
+    final tshirtMatch = AppState.resolveCatalogImageFromProducts(
+      catalog,
+      'T-Shirt Coton couleur Noir taille XL [Offre: Pack 2]',
+    );
+    expect(
+      tshirtMatch.imageUrl,
+      'https://xfy.tn/uploads/categories/tshirt_noir_xl.webp',
+    );
+
+    // 5. Real base64 customer capture is preserved as capture
+    final captureOrder = OrderModel.fromJson({
+      'id': 8600,
+      'nom': 'Sami',
+      'phoneNumber': '29123456',
+      'status': 'en_cours',
+      'produit': 'Écouteur Bluetooth Ultrapods Max couleur Rose',
+      'imageBase64': 'data:image/png;base64,iVBORw0KGgo=',
+    });
+    final capPreview =
+        AppState.resolveOrderPreviewImageFromProducts(catalog, captureOrder);
+    expect(capPreview.isCapture, isTrue);
+    expect(capPreview.source, 'data:image/png;base64,iVBORw0KGgo=');
+  });
+
+  test('Real order arrival timestamps convert Africa/Tunis accurately without fake 00:00', () {
+    // 1. Backend naive LocalDateTime in Africa/Tunis (UTC+1): 11:15:27 Tunis == 10:15:27 UTC
+    final parsed = XfyFormatters.parseArrivalTimestamp('2026-12-07T11:15:27.190');
+    expect(parsed, isNotNull);
+    expect(parsed!.hasTime, isTrue);
+    expect(
+      parsed.date.toUtc(),
+      DateTime.utc(2026, 12, 7, 10, 15, 27, 190),
+    );
+
+    // 2. Date-only string MUST NOT display fake 00:00
+    final dateOnly = XfyFormatters.parseArrivalTimestamp('2026-12-07');
+    expect(dateOnly, isNotNull);
+    expect(dateOnly!.hasTime, isFalse);
+    expect(
+      XfyFormatters.formatShortDate(
+        '2026-12-07',
+        nowOverride: DateTime(2026, 12, 7, 15, 0),
+      ),
+      "Aujourd'hui",
+    );
+
+    // 3. nowTunis formats exact Africa/Tunis time (UTC+1) regardless of device timezone
+    final tunisWall = XfyFormatters.nowTunis(DateTime.utc(2026, 12, 7, 10, 15, 27));
+    expect(XfyFormatters.formatBackendIso(tunisWall), '2026-12-07T11:15:27.000');
+
+    // 4. manualTotal persists in update payload
+    final edited = OrderModel.fromJson({
+      'id': 9001,
+      'nom': 'Hedi',
+      'phoneNumber': '29123456',
+      'status': 'en_cours',
+      'total': 75.0,
+      'manualTotal': true,
+    });
+    final payload = edited.copyWith(total: 60.0, manualTotal: true).toUpdatePayload();
+    expect(payload['total'], 60.0);
+    expect(payload['manualTotal'], isTrue);
   });
 }

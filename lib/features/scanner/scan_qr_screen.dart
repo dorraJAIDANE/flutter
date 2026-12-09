@@ -883,8 +883,8 @@ class _ScanQrScreenState extends State<ScanQrScreen> {
                           onTap: () => _quickChangeStatus(order, 'confirmee'),
                         ),
                         _QuickActionChip(
-                          label: 'En livraison',
-                          icon: Icons.local_shipping_outlined,
+                          label: AppL10n.t('status_traitee'),
+                          icon: Icons.inventory_2_outlined,
                           color: XfyColors.violet,
                           bg: XfyColors.violetSoft,
                           disabled: _isProcessing,
@@ -925,6 +925,7 @@ class _ScanQrScreenState extends State<ScanQrScreen> {
                               showModalBottomSheet(
                                 context: context,
                                 isScrollControlled: true,
+                                useSafeArea: true,
                                 builder: (_) => OrderDetailSheet(
                                   state: widget.state,
                                   order: order,

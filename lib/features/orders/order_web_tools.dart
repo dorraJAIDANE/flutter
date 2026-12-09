@@ -807,6 +807,7 @@ class _BatchSendToDeliverySheetState extends State<_BatchSendToDeliverySheet> {
                                             await showModalBottomSheet(
                                               context: context,
                                               isScrollControlled: true,
+                                              useSafeArea: true,
                                               builder: (_) =>
                                                   SendToDeliverySheet(
                                                 state: widget.state,
@@ -1476,6 +1477,7 @@ class _ExchangeActionsSheetState extends State<_ExchangeActionsSheet> {
                               ({OrderModel order, String message})>(
                             context: context,
                             isScrollControlled: true,
+                            useSafeArea: true,
                             builder: (_) => SendToDeliverySheet(
                               state: widget.state,
                               order: order,
@@ -1730,6 +1732,7 @@ Future<void> showQuickMessagesSheet(
   await showModalBottomSheet(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     builder: (_) => _QuickMessagesSheet(state: state, order: order),
   );
 }
@@ -1844,13 +1847,20 @@ class _QuickMessagesSheetState extends State<_QuickMessagesSheet> {
   Widget build(BuildContext context) {
     final preview =
         _customMode ? _customCtrl.text.trim() : (_selectedText ?? '').trim();
-    return DraggableScrollableSheet(
-      expand: false,
-      initialChildSize: 0.80,
-      minChildSize: 0.55,
-      maxChildSize: 0.94,
-      builder: (context, scrollCtrl) => SafeArea(
-        child: Column(
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    return AnimatedPadding(
+      duration: const Duration(milliseconds: 140),
+      curve: Curves.easeOut,
+      padding: EdgeInsets.only(bottom: bottomInset),
+      child: DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: bottomInset > 0 ? 0.92 : 0.80,
+        minChildSize: 0.55,
+        maxChildSize: 0.94,
+        builder: (context, scrollCtrl) => SafeArea(
+          top: false,
+          bottom: bottomInset == 0,
+          child: Column(
           children: [
             const SizedBox(height: 10),
             Container(
@@ -1911,12 +1921,9 @@ class _QuickMessagesSheetState extends State<_QuickMessagesSheet> {
             Expanded(
               child: ListView(
                 controller: scrollCtrl,
-                padding: EdgeInsets.fromLTRB(
-                  18,
-                  14,
-                  18,
-                  MediaQuery.of(context).viewInsets.bottom + 20,
-                ),
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.manual,
+                padding: const EdgeInsets.fromLTRB(18, 14, 18, 24),
                 children: [
                   if (_creating) ...[
                     Container(
@@ -1995,6 +2002,8 @@ class _QuickMessagesSheetState extends State<_QuickMessagesSheet> {
                     TextField(
                       controller: _customCtrl,
                       maxLines: 4,
+                      scrollPadding:
+                          const EdgeInsets.fromLTRB(20, 20, 20, 140),
                       onChanged: (_) => setState(() {}),
                       decoration: const InputDecoration(
                         labelText: 'Message personnalisé WhatsApp',
@@ -2131,6 +2140,7 @@ class _QuickMessagesSheetState extends State<_QuickMessagesSheet> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

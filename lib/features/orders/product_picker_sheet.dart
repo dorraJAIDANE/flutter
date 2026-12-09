@@ -42,6 +42,7 @@ Future<List<OrderProductLineItem>?> showOrderProductsMultiPickerSheet({
   return showModalBottomSheet<List<OrderProductLineItem>>(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     backgroundColor: XfyColors.surface,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(24)),

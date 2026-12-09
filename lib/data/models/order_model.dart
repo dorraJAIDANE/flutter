@@ -27,6 +27,7 @@ class OrderModel {
     this.quantite,
     this.prix,
     this.total,
+    this.manualTotal = false,
     this.manualTotalValue,
     this.fraisLivraison,
     this.adresse,
@@ -80,6 +81,7 @@ class OrderModel {
   final String? quantite;
   final String? prix;
   final double? total;
+  final bool manualTotal;
   final double? manualTotalValue;
   final double? fraisLivraison;
   final String? adresse;
@@ -131,9 +133,10 @@ class OrderModel {
   double? _cachedProductRevenue;
   int? _cachedTotalUnits;
   double? _cachedEffectiveTotal;
+  bool _arrivalComputed = false;
+  ({DateTime date, bool hasTime})? _cachedArrival;
   String? _cachedLocationLabel;
   String? _cachedSearchBlob;
-  String? _cachedShortDate;
 
   /// Statut brut normalisé du champ `status`.
   String get normalizedStatus =>
@@ -301,8 +304,7 @@ class OrderModel {
     if (nom.trim().isEmpty || nom.trim().toLowerCase() == 'non spécifié') {
       missing.add('Nom');
     }
-    final digits = phoneNumber.replaceAll(RegExp(r'\D'), '');
-    if (digits.length < 8) {
+    if (!XfyFormatters.isValidTunisianPhone(phoneNumber)) {
       missing.add('Téléphone (8 chiffres)');
     }
     if (!isExchangeOrder) {
@@ -445,7 +447,9 @@ class OrderModel {
   double get effectiveTotal {
     final existing = _cachedEffectiveTotal;
     if (existing != null) return existing;
-    if (total != null && total! > 0) return _cachedEffectiveTotal = total!;
+    if (total != null && (total! > 0 || manualTotal || isExchangeOrder)) {
+      return _cachedEffectiveTotal = total!;
+    }
     final rev = productRevenue;
     if (rev > 0) return _cachedEffectiveTotal = rev + (fraisLivraison ?? 0);
     final parsedPrix = XfyFormatters.parsePrice(prix);
@@ -472,12 +476,59 @@ class OrderModel {
       '$nom $phoneNumber $id ${reference ?? ''} ${produit ?? ''} ${numeroBordereau ?? ''} ${statutIntigo ?? ''} ${deliveryCompany ?? ''} $locationLabel'
           .toLowerCase();
 
-  String get shortDateLabel => _cachedShortDate ??=
-      XfyFormatters.formatShortDate(
-        timestamp,
-        dayMonth: dayMonth,
-        monthYear: monthYear,
-      );
+  /// Horodatage d'arrivée réel parsé (avec détection heure présente vs date seule).
+  ({DateTime date, bool hasTime})? get arrivalTimestamp {
+    if (_arrivalComputed) return _cachedArrival;
+    _arrivalComputed = true;
+    ({DateTime date, bool hasTime})? best;
+    for (final candidate in [timestamp, createdAt, dateCommande]) {
+      final parsed = XfyFormatters.parseArrivalTimestamp(candidate);
+      if (parsed == null) continue;
+      if (parsed.hasTime) {
+        best = parsed;
+        break;
+      }
+      best ??= parsed;
+    }
+    return _cachedArrival = best;
+  }
+
+  /// Libellé court d'arrivée calculé dynamiquement par rapport au jour courant
+  /// (ne devient jamais obsolète après minuit et reflète l'heure réelle d'arrivée).
+  String get shortDateLabel {
+    final arrival = arrivalTimestamp;
+    if (arrival != null) {
+      final parsed = arrival.date;
+      final now = DateTime.now();
+      final yesterday = now.subtract(const Duration(days: 1));
+      final isToday = parsed.year == now.year &&
+          parsed.month == now.month &&
+          parsed.day == now.day;
+      final isYesterday = parsed.year == yesterday.year &&
+          parsed.month == yesterday.month &&
+          parsed.day == yesterday.day;
+
+      final dd = parsed.day.toString().padLeft(2, '0');
+      final mo = parsed.month.toString().padLeft(2, '0');
+      final dayLabel = isToday
+          ? "Aujourd'hui"
+          : (isYesterday ? 'Hier' : '$dd/$mo');
+
+      if (!arrival.hasTime) {
+        return dayLabel;
+      }
+      final hh = parsed.hour.toString().padLeft(2, '0');
+      final mm = parsed.minute.toString().padLeft(2, '0');
+      return '$dayLabel • $hh:$mm';
+    }
+    return XfyFormatters.formatShortDate(
+      timestamp,
+      createdAt: createdAt,
+      dateCommande: dateCommande,
+      dayMonth: dayMonth,
+      monthYear: monthYear,
+    );
+  }
 
   /// Date planifiée (priorité à `dayMonth`/`monthYear` utilisés par "Déplacer", puis `creationDate`).
   DateTime? get scheduledDayDate {
@@ -542,6 +593,7 @@ class OrderModel {
     String? quantite,
     String? prix,
     double? total,
+    bool? manualTotal,
     double? fraisLivraison,
     String? adresse,
     String? gouvernorat,
@@ -561,6 +613,8 @@ class OrderModel {
     double? exchangePrice,
     String? exchangeComment,
     bool? exchange,
+    String? image,
+    String? timestamp,
   }) {
     final updatedRaw = Map<String, dynamic>.from(rawJson);
     if (nom != null) updatedRaw['nom'] = nom;
@@ -570,6 +624,7 @@ class OrderModel {
     if (quantite != null) updatedRaw['quantite'] = quantite;
     if (prix != null) updatedRaw['prix'] = prix;
     if (total != null) updatedRaw['total'] = total;
+    if (manualTotal != null) updatedRaw['manualTotal'] = manualTotal;
     if (fraisLivraison != null) updatedRaw['fraisLivraison'] = fraisLivraison;
     if (adresse != null) updatedRaw['adresse'] = adresse;
     if (gouvernorat != null) updatedRaw['gouvernorat'] = gouvernorat;
@@ -589,6 +644,8 @@ class OrderModel {
     if (exchangePrice != null) updatedRaw['exchangePrice'] = exchangePrice;
     if (exchangeComment != null) updatedRaw['exchangeComment'] = exchangeComment;
     if (exchange != null) updatedRaw['exchange'] = exchange;
+    if (image != null) updatedRaw['image'] = image;
+    if (timestamp != null) updatedRaw['timestamp'] = timestamp;
 
     return OrderModel(
       id: id,
@@ -600,6 +657,7 @@ class OrderModel {
       quantite: quantite ?? this.quantite,
       prix: prix ?? this.prix,
       total: total ?? this.total,
+      manualTotal: manualTotal ?? this.manualTotal,
       manualTotalValue: manualTotalValue,
       fraisLivraison: fraisLivraison ?? this.fraisLivraison,
       adresse: adresse ?? this.adresse,
@@ -610,14 +668,14 @@ class OrderModel {
       numeroBordereau: numeroBordereau ?? this.numeroBordereau,
       statutIntigo: statutIntigo ?? this.statutIntigo,
       deliveryCompany: deliveryCompany ?? this.deliveryCompany,
-      image: image,
+      image: image ?? this.image,
       imageBase64: imageBase64,
       phone2: phone2 ?? this.phone2,
       reference: reference,
       emetteur: emetteur,
       lien: lien,
       exchange: exchange ?? this.exchange,
-      timestamp: timestamp,
+      timestamp: timestamp ?? this.timestamp,
       dateCommande: dateCommande,
       createdAt: createdAt,
       dateLivraison: dateLivraison ?? this.dateLivraison,
@@ -705,6 +763,7 @@ class OrderModel {
     if (dayMonth != null) payload['dayMonth'] = dayMonth;
     if (monthYear != null) payload['monthYear'] = monthYear;
     if (color != null) payload['color'] = color;
+    if (image != null && image!.trim().isNotEmpty) payload['image'] = image;
     if (oldBordereau != null) payload['oldBordereau'] = oldBordereau;
     if (exchangePrice != null) payload['exchangePrice'] = exchangePrice;
     if (exchangeComment != null) payload['exchangeComment'] = exchangeComment;
@@ -728,9 +787,7 @@ class OrderModel {
     }
     if (total != null) payload['total'] = total;
     if (fraisLivraison != null) payload['fraisLivraison'] = fraisLivraison;
-    if (rawJson['manualTotal'] is bool) {
-      payload['manualTotal'] = rawJson['manualTotal'];
-    }
+    payload['manualTotal'] = manualTotal;
     payload['exchange'] = exchange;
 
     return payload;
@@ -753,6 +810,9 @@ class OrderModel {
 
     String? parseDateField(dynamic v) {
       if (v == null) return null;
+      if (v is num) {
+        return v.toInt().toString();
+      }
       if (v is List && v.length >= 3) {
         final y = v[0].toString().padLeft(4, '0');
         final m = v[1].toString().padLeft(2, '0');
@@ -760,7 +820,10 @@ class OrderModel {
         if (v.length >= 5) {
           final h = v[3].toString().padLeft(2, '0');
           final min = v[4].toString().padLeft(2, '0');
-          return '$y-$m-${d}T$h:$min:00';
+          final sec = v.length >= 6
+              ? v[5].toString().padLeft(2, '0')
+              : '00';
+          return '$y-$m-${d}T$h:$min:$sec';
         }
         return '$y-$m-$d';
       }
@@ -796,6 +859,12 @@ class OrderModel {
         json['is_exchange'] == 'true' ||
         json['is_exchange'] == 1;
 
+    final rawManual = json['manualTotal'] ?? json['manual_total'];
+    final isManualTotal = rawManual == true ||
+        rawManual == 'true' ||
+        rawManual == 1 ||
+        rawManual == '1';
+
     return OrderModel(
       id: parseNullableInt(json['id']) ?? 0,
       storeId: parsedStoreId,
@@ -808,6 +877,7 @@ class OrderModel {
       quantite: json['quantite']?.toString(),
       prix: json['prix']?.toString(),
       total: parseNullableDouble(json['total']),
+      manualTotal: isManualTotal,
       manualTotalValue: parseNullableDouble(json['manualTotal']),
       fraisLivraison:
           parseNullableDouble(json['fraisLivraison'] ?? json['frais_livraison']),

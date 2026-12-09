@@ -1085,9 +1085,45 @@ class XfyApiService {
             final simpleRow = rows.where((r) => r.isSimpleProductRow).toList();
             final realVariants = rows.where((r) => !r.isSimpleProductRow).toList();
             if (realVariants.isNotEmpty) {
+              // Fusionner les métadonnées (imageUrl propre, slug, productName, options)
+              // entre `/avecVariants` et `/store/{id}/variants` sans rien perdre
+              final existingById = {for (final v in p.variants) v.id: v};
+              final mergedVariants = realVariants.map((rv) {
+                final existing = existingById[rv.id];
+                if (existing == null) return rv;
+                String? pickNonEmpty(String? a, String? b) {
+                  final ta = a?.trim();
+                  if (ta != null && ta.isNotEmpty && ta.toLowerCase() != 'null') {
+                    return ta;
+                  }
+                  final tb = b?.trim();
+                  if (tb != null && tb.isNotEmpty && tb.toLowerCase() != 'null') {
+                    return tb;
+                  }
+                  return null;
+                }
+
+                final preferredImg = rv.hasOwnVariantImage
+                    ? rv.imageUrl
+                    : (existing.hasOwnVariantImage
+                        ? existing.imageUrl
+                        : pickNonEmpty(rv.imageUrl, existing.imageUrl));
+                return rv.copyWith(
+                  variantName: pickNonEmpty(rv.variantName, existing.variantName),
+                  productName: pickNonEmpty(existing.productName, rv.productName),
+                  slug: pickNonEmpty(rv.slug, existing.slug),
+                  sku: pickNonEmpty(rv.sku, existing.sku),
+                  option1: pickNonEmpty(rv.option1, existing.option1),
+                  option2: pickNonEmpty(rv.option2, existing.option2),
+                  option3: pickNonEmpty(rv.option3, existing.option3),
+                  imageUrl: preferredImg,
+                  hasOwnVariantImage:
+                      rv.hasOwnVariantImage || existing.hasOwnVariantImage,
+                );
+              }).toList();
               return p.copyWith(
-                variants: realVariants,
-                imageUrl: p.imageUrl ?? realVariants.first.imageUrl,
+                variants: mergedVariants,
+                imageUrl: p.imageUrl ?? mergedVariants.first.imageUrl,
               );
             }
             if (simpleRow.isNotEmpty) {

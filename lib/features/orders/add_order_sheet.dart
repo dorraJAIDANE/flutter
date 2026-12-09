@@ -31,11 +31,15 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
   final _phoneCtrl = TextEditingController();
   final _phone2Ctrl = TextEditingController();
   final _totalCtrl = TextEditingController();
-  final _shippingCtrl = TextEditingController();
   final _villeTextCtrl = TextEditingController();
   final _zoneTextCtrl = TextEditingController();
   final _addressCtrl = TextEditingController();
   final _commentCtrl = TextEditingController();
+
+  final _addressFocus = FocusNode();
+  final _commentFocus = FocusNode();
+  final _addressFieldKey = GlobalKey();
+  final _commentFieldKey = GlobalKey();
 
   final List<OrderProductLineItem> _items = [];
   bool _loadingProducts = false;
@@ -51,18 +55,30 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
 
   bool _manualTotal = false;
   bool _saving = false;
-  DateTime _targetDate = DateTime.now();
 
   @override
   void initState() {
     super.initState();
-    _targetDate = widget.initialTargetDate ?? DateTime.now();
-    final defaultFee = widget.state.storeSettings?.fraisLivraison ?? 7.0;
-    _shippingCtrl.text = defaultFee.toStringAsFixed(0);
+    _addressFocus.addListener(() => _ensureFieldVisible(_addressFieldKey));
+    _commentFocus.addListener(() => _ensureFieldVisible(_commentFieldKey));
     _loadDivisions();
     if (widget.state.products.isEmpty) {
       _ensureProductsLoaded();
     }
+  }
+
+  void _ensureFieldVisible(GlobalKey fieldKey) {
+    Future<void>.delayed(const Duration(milliseconds: 280), () {
+      final ctx = fieldKey.currentContext;
+      if (mounted && ctx != null && ctx.mounted) {
+        Scrollable.ensureVisible(
+          ctx,
+          alignment: 0.35,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+        );
+      }
+    });
   }
 
   Future<void> _ensureProductsLoaded() async {
@@ -80,11 +96,12 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
     _phoneCtrl.dispose();
     _phone2Ctrl.dispose();
     _totalCtrl.dispose();
-    _shippingCtrl.dispose();
     _villeTextCtrl.dispose();
     _zoneTextCtrl.dispose();
     _addressCtrl.dispose();
     _commentCtrl.dispose();
+    _addressFocus.dispose();
+    _commentFocus.dispose();
     super.dispose();
   }
 
@@ -152,11 +169,24 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
     });
   }
 
+  double _defaultShippingFeeForItems() {
+    if (_items.isEmpty) return 0;
+    bool allFreeShipping = true;
+    for (final item in _items) {
+      final match = widget.state.resolveCatalogImageMatch(item.name);
+      if (match.product == null || !match.product!.livraisonGratuite) {
+        allFreeShipping = false;
+        break;
+      }
+    }
+    if (allFreeShipping) return 0;
+    return widget.state.storeSettings?.fraisLivraison ?? 7.0;
+  }
+
   void _recalculateTotal() {
     if (_manualTotal) return;
     final sub = _items.fold<double>(0, (acc, e) => acc + e.lineTotal);
-    final fee =
-        double.tryParse(_shippingCtrl.text.trim().replaceAll(',', '.')) ?? 0;
+    final fee = _defaultShippingFeeForItems();
     final total = sub + (sub > 0 ? fee : 0);
     _totalCtrl.text = total > 0 ? total.toStringAsFixed(2) : '';
   }
@@ -199,8 +229,9 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
       final total =
           double.tryParse(_totalCtrl.text.trim().replaceAll(',', '.')) ??
               _items.fold<double>(0, (acc, e) => acc + e.lineTotal);
-      final fee =
-          double.tryParse(_shippingCtrl.text.trim().replaceAll(',', '.')) ?? 0;
+      final fee = _defaultShippingFeeForItems();
+      final primaryImage = _items.first.imageUrl ??
+          widget.state.resolveCatalogProductImage(_items.first.name);
 
       await widget.state.createFullOrder(
         clientName: _nameCtrl.text,
@@ -217,8 +248,9 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
         zone: _selectedZone ?? _zoneTextCtrl.text.trim(),
         adresse: _addressCtrl.text,
         commentaire: _commentCtrl.text,
+        imageUrl: primaryImage,
         exchange: false,
-        targetDate: _targetDate,
+        targetDate: widget.initialTargetDate,
       );
       if (!mounted) return;
       Navigator.pop(context, true);
@@ -240,99 +272,123 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
 
   @override
   Widget build(BuildContext context) {
-    return DraggableScrollableSheet(
-      expand: false,
-      initialChildSize: 0.92,
-      minChildSize: 0.65,
-      maxChildSize: 0.97,
-      builder: (context, scrollCtrl) {
-        return SafeArea(
-          child: Column(
-            children: [
-              const SizedBox(height: 10),
-              Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: XfyColors.border,
-                  borderRadius: BorderRadius.circular(99),
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    return AnimatedPadding(
+      duration: const Duration(milliseconds: 140),
+      curve: Curves.easeOut,
+      padding: EdgeInsets.only(bottom: bottomInset),
+      child: DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: bottomInset > 0 ? 0.96 : 0.92,
+        minChildSize: 0.60,
+        maxChildSize: 0.97,
+        builder: (context, scrollCtrl) {
+          return SafeArea(
+            top: false,
+            bottom: bottomInset == 0,
+            child: Column(
+              children: [
+                const SizedBox(height: 10),
+                Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: XfyColors.border,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 12, 12, 10),
-                child: Row(
-                  children: [
-                    const Expanded(
-                      child: Text(
-                        'Nouvelle commande',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
-                          color: XfyColors.ink,
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      onPressed: () => Navigator.pop(context),
-                      icon: const Icon(Icons.close_rounded),
-                    ),
-                  ],
-                ),
-              ),
-              const Divider(height: 1),
-              Expanded(
-                child: Form(
-                  key: _formKey,
-                  child: ListView(
-                    controller: scrollCtrl,
-                    keyboardDismissBehavior:
-                        ScrollViewKeyboardDismissBehavior.onDrag,
-                    padding: EdgeInsets.fromLTRB(
-                      20,
-                      14,
-                      20,
-                      MediaQuery.of(context).viewInsets.bottom + 24,
-                    ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 12, 10),
+                  child: Row(
                     children: [
-                      // 1. Client
-                      TextFormField(
-                        controller: _nameCtrl,
-                        textCapitalization: TextCapitalization.words,
-                        decoration: const InputDecoration(
-                          labelText: 'Nom du client *',
-                          prefixIcon: Icon(Icons.person_outline_rounded),
+                      const Expanded(
+                        child: Text(
+                          'Nouvelle commande',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            color: XfyColors.ink,
+                          ),
                         ),
-                        validator: (v) =>
-                            (v == null || v.trim().isEmpty) ? 'Requis' : null,
                       ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextFormField(
-                              controller: _phoneCtrl,
-                              keyboardType: TextInputType.phone,
-                              decoration: const InputDecoration(
-                                labelText: 'Téléphone *',
-                                prefixIcon: Icon(Icons.phone_outlined),
-                              ),
-                              validator: (v) => (v == null || v.trim().length < 8)
-                                  ? '8 chiffres min'
-                                  : null,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: TextFormField(
-                              controller: _phone2Ctrl,
-                              keyboardType: TextInputType.phone,
-                              decoration: const InputDecoration(
-                                labelText: 'Téléphone 2',
-                              ),
-                            ),
-                          ),
-                        ],
+                      IconButton(
+                        onPressed: () => Navigator.pop(context),
+                        icon: const Icon(Icons.close_rounded),
                       ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: Form(
+                    key: _formKey,
+                    child: ListView(
+                      controller: scrollCtrl,
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.manual,
+                      padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+                      children: [
+                        // 1. Client
+                        TextFormField(
+                          controller: _nameCtrl,
+                          textCapitalization: TextCapitalization.words,
+                          scrollPadding:
+                              const EdgeInsets.fromLTRB(20, 20, 20, 140),
+                          decoration: const InputDecoration(
+                            labelText: 'Nom du client *',
+                            prefixIcon: Icon(Icons.person_outline_rounded),
+                          ),
+                          validator: (v) =>
+                              (v == null || v.trim().isEmpty) ? 'Requis' : null,
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: TextFormField(
+                                controller: _phoneCtrl,
+                                keyboardType: TextInputType.phone,
+                                inputFormatters: const [
+                                  TunisianPhoneInputFormatter(),
+                                ],
+                                scrollPadding:
+                                    const EdgeInsets.fromLTRB(20, 20, 20, 140),
+                                decoration: const InputDecoration(
+                                  labelText: 'Téléphone *',
+                                  hintText: '8 chiffres (ex: 29123456)',
+                                  prefixIcon: Icon(Icons.phone_outlined),
+                                ),
+                                validator: (v) =>
+                                    XfyFormatters.validateTunisianPhone(
+                                  v,
+                                  required: true,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: TextFormField(
+                                controller: _phone2Ctrl,
+                                keyboardType: TextInputType.phone,
+                                inputFormatters: const [
+                                  TunisianPhoneInputFormatter(),
+                                ],
+                                scrollPadding:
+                                    const EdgeInsets.fromLTRB(20, 20, 20, 140),
+                                decoration: const InputDecoration(
+                                  labelText: 'Téléphone 2',
+                                  hintText: '8 chiffres',
+                                ),
+                                validator: (v) =>
+                                    XfyFormatters.validateTunisianPhone(
+                                  v,
+                                  required: false,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
 
                       const SizedBox(height: 16),
 
@@ -567,44 +623,26 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
 
                       const SizedBox(height: 14),
 
-                      // 3. Frais livraison & Total
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextFormField(
-                              controller: _shippingCtrl,
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(
-                                decimal: true,
-                              ),
-                              onChanged: (_) => setState(_recalculateTotal),
-                              decoration: const InputDecoration(
-                                labelText: 'Frais livraison (DT)',
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: TextFormField(
-                              controller: _totalCtrl,
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(
-                                decimal: true,
-                              ),
-                              onChanged: (_) => _manualTotal = true,
-                              decoration: const InputDecoration(
-                                labelText: 'Total (DT) *',
-                              ),
-                              validator: (v) {
-                                final d = double.tryParse(
-                                  (v ?? '').replaceAll(',', '.'),
-                                );
-                                if (d == null || d < 0) return 'Invalide';
-                                return null;
-                              },
-                            ),
-                          ),
-                        ],
+                      // 3. Total (DT)
+                      TextFormField(
+                        controller: _totalCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        scrollPadding:
+                            const EdgeInsets.fromLTRB(20, 20, 20, 140),
+                        onChanged: (_) => _manualTotal = true,
+                        decoration: const InputDecoration(
+                          labelText: 'Total (DT) *',
+                          prefixIcon: Icon(Icons.payments_outlined),
+                        ),
+                        validator: (v) {
+                          final d = double.tryParse(
+                            (v ?? '').replaceAll(',', '.'),
+                          );
+                          if (d == null || d < 0) return 'Invalide';
+                          return null;
+                        },
                       ),
 
                       const SizedBox(height: 14),
@@ -702,7 +740,13 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
                       ),
                       const SizedBox(height: 10),
                       TextFormField(
+                        key: _addressFieldKey,
                         controller: _addressCtrl,
+                        focusNode: _addressFocus,
+                        maxLines: 2,
+                        minLines: 1,
+                        scrollPadding:
+                            const EdgeInsets.fromLTRB(20, 20, 20, 140),
                         decoration: const InputDecoration(
                           labelText: 'Adresse complète',
                           prefixIcon: Icon(Icons.home_outlined),
@@ -710,8 +754,13 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
                       ),
                       const SizedBox(height: 10),
                       TextFormField(
+                        key: _commentFieldKey,
                         controller: _commentCtrl,
+                        focusNode: _commentFocus,
                         maxLines: 2,
+                        minLines: 1,
+                        scrollPadding:
+                            const EdgeInsets.fromLTRB(20, 20, 20, 140),
                         decoration: const InputDecoration(
                           labelText: 'Commentaire / Note',
                           prefixIcon: Icon(Icons.notes_rounded),
@@ -750,6 +799,7 @@ class _AddOrderSheetState extends State<AddOrderSheet> {
           ),
         );
       },
+      ),
     );
   }
 }

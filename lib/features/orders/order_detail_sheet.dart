@@ -26,10 +26,12 @@ class OrderDetailSheet extends StatefulWidget {
 class _OrderDetailSheetState extends State<OrderDetailSheet> {
   late OrderModel _order;
   late TextEditingController _commentCtrl;
+  final FocusNode _commentFocus = FocusNode();
+  final GlobalKey _commentFieldKey = GlobalKey();
   bool _isSaving = false;
   bool _isRefreshingCarrier = false;
 
-  /// Images résolues par nom de produit (catalogue local + fallback API `/produits/nom`).
+  /// Images résolues par nom de produit/variante (catalogue local priorisant la variante + fallback API `/produits/nom`).
   final Map<String, String> _productImages = {};
 
   @override
@@ -37,26 +39,51 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
     super.initState();
     _order = widget.order;
     _commentCtrl = TextEditingController(text: _order.commentaire ?? '');
+    _commentFocus.addListener(_onCommentFocusChanged);
     _resolveProductImages();
     if (_order.hasBordereau) {
       _refreshCarrierStatus(silent: true);
     }
   }
 
+  void _onCommentFocusChanged() {
+    if (!_commentFocus.hasFocus) return;
+    Future<void>.delayed(const Duration(milliseconds: 280), () {
+      final ctx = _commentFieldKey.currentContext;
+      if (mounted && ctx != null && ctx.mounted) {
+        Scrollable.ensureVisible(
+          ctx,
+          alignment: 0.35,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
   @override
   void dispose() {
+    _commentFocus.removeListener(_onCommentFocusChanged);
+    _commentFocus.dispose();
     _commentCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _resolveProductImages() async {
+    if (widget.state.products.isEmpty) {
+      try {
+        await widget.state.refreshProducts(silent: true);
+      } catch (_) {}
+    }
+    if (!mounted) return;
+
     final items = _order.parsedLineItems;
     final storeId = _order.storeId ?? widget.state.selectedStore?.id ?? 0;
 
     for (final item in items) {
-      final catalogImg = widget.state.resolveCatalogProductImage(item.name);
-      if (catalogImg != null) {
-        _productImages[item.name] = catalogImg;
+      final match = widget.state.resolveCatalogImageMatch(item.name);
+      if (match.imageUrl != null) {
+        _productImages[item.name] = match.imageUrl!;
       } else if (storeId > 0) {
         final fetched = await widget.state.api
             .getProductImageByName(item.name, storeId);
@@ -277,6 +304,7 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
         await showModalBottomSheet<({OrderModel order, String message})>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       builder: (_) => SendToDeliverySheet(
         state: widget.state,
         order: _order,
@@ -344,16 +372,32 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
     final carriers = widget.state.deliveryCompanies;
     final missingFields = _order.missingDeliveryFields;
     final lineItems = _order.parsedLineItems;
-    final hasAnyMedia = _order.hasCapture || _productImages.isNotEmpty;
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
 
-    return DraggableScrollableSheet(
-      expand: false,
-      initialChildSize: 0.88,
-      minChildSize: 0.55,
-      maxChildSize: 0.96,
-      builder: (context, scrollCtrl) {
-        return SafeArea(
-          child: Column(
+    // N'afficher la tuile "Capture commande" séparée que si c'est une vraie capture client
+    // (ou si aucune image produit/variante n'a été résolue), afin d'éviter les doublons
+    // et de ne jamais afficher la photo générale d'un produit à côté de la variante choisie.
+    final captureSrc = _order.captureSource;
+    final isRealCapture = AppState.isCustomerCaptureSource(_order);
+    final showCaptureTile = captureSrc != null &&
+        (_productImages.isEmpty ||
+            (isRealCapture && !_productImages.values.contains(captureSrc)));
+    final hasAnyMedia = showCaptureTile || _productImages.isNotEmpty;
+
+    return AnimatedPadding(
+      duration: const Duration(milliseconds: 140),
+      curve: Curves.easeOut,
+      padding: EdgeInsets.only(bottom: bottomInset),
+      child: DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: bottomInset > 0 ? 0.94 : 0.88,
+        minChildSize: 0.55,
+        maxChildSize: 0.96,
+        builder: (context, scrollCtrl) {
+          return SafeArea(
+            top: false,
+            bottom: bottomInset == 0,
+            child: Column(
             children: [
               const SizedBox(height: 10),
               Container(
@@ -405,11 +449,7 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            XfyFormatters.formatShortDate(
-                              _order.timestamp,
-                              dayMonth: _order.dayMonth,
-                              monthYear: _order.monthYear,
-                            ),
+                            _order.shortDateLabel,
                             style: const TextStyle(
                               fontSize: 12.5,
                               color: XfyColors.inkSecondary,
@@ -445,12 +485,9 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
               Expanded(
                 child: ListView(
                   controller: scrollCtrl,
-                  padding: EdgeInsets.fromLTRB(
-                    20,
-                    16,
-                    20,
-                    MediaQuery.of(context).viewInsets.bottom + 24,
-                  ),
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.manual,
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
                   children: [
                     // 1. Suivi Société de Livraison (statut transporteur + bordereau + refresh live)
                     if (_order.hasBordereau || _order.hasCarrierStatus) ...[
@@ -603,15 +640,15 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
                         child: ListView(
                           scrollDirection: Axis.horizontal,
                           children: [
-                            if (_order.hasCapture)
+                            if (showCaptureTile)
                               _MediaPreviewTile(
-                                source: _order.captureSource!,
+                                source: captureSrc,
                                 label: 'Capture commande',
                                 badge: 'Capture',
                                 badgeColor: const Color(0xFFFF6600),
                                 onTap: () => showXfyImageLightbox(
                                   context,
-                                  source: _order.captureSource!,
+                                  source: captureSrc,
                                   title: 'Capture • Commande #${_order.id}',
                                   subtitle: _order.nom,
                                 ),
@@ -1246,13 +1283,17 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
                     ),
                     const SizedBox(height: 8),
                     Row(
+                      key: _commentFieldKey,
                       children: [
                         Expanded(
                           child: TextField(
                             controller: _commentCtrl,
+                            focusNode: _commentFocus,
                             enabled: !_order.isClientAndAddressLocked,
                             maxLines: 2,
                             minLines: 1,
+                            scrollPadding:
+                                const EdgeInsets.fromLTRB(20, 20, 20, 140),
                             decoration: InputDecoration(
                               hintText: _order.isClientAndAddressLocked
                                   ? 'Commentaire verrouillé'
@@ -1295,8 +1336,9 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
               ),
             ],
           ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 }

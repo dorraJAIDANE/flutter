@@ -1,6 +1,28 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../l10n/app_l10n.dart';
+
+/// Formateur de saisie téléphone tunisien :
+/// • Nettoie automatiquement un collage avec préfixe `+216` ou `00216`
+/// • N'autorise que les chiffres et limite à 8 chiffres exacts
+class TunisianPhoneInputFormatter extends TextInputFormatter {
+  const TunisianPhoneInputFormatter();
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final normalized = XfyFormatters.normalizeTunisianPhone(newValue.text);
+    final clipped =
+        normalized.length > 8 ? normalized.substring(0, 8) : normalized;
+    return TextEditingValue(
+      text: clipped,
+      selection: TextSelection.collapsed(offset: clipped.length),
+    );
+  }
+}
 
 class OrderStatusMeta {
   const OrderStatusMeta({
@@ -199,6 +221,10 @@ class XfyFormatters {
         return 'confirmee';
       case 'traitee':
       case 'traite':
+      case 'a_emballer':
+      case 'a_embale':
+      case 'a_emballe':
+      case 'to_pack':
         return 'traitee';
       case 'encaissee':
       case 'encaisse':
@@ -242,6 +268,36 @@ class XfyFormatters {
   static final RegExp _wsRe = RegExp(r'\s+');
   static final RegExp _pureYmdRe = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$');
   static final RegExp _prefixYmdRe = RegExp(r'^(\d{4})-(\d{2})-(\d{2})');
+  static final RegExp _tzSuffixRe =
+      RegExp(r'(?:[zZ]|[+-]\d{2}:?\d{2})$');
+  static final RegExp _tunisianPhoneRe = RegExp(r'^[234579]\d{7}$');
+
+  /// Décalage fixe de la Tunisie (`Africa/Tunis` = UTC+1 toute l'année depuis 2009).
+  static const Duration tunisUtcOffset = Duration(hours: 1);
+
+  /// Retourne l'heure murale réelle en Tunisie (`Africa/Tunis`, UTC+1),
+  /// indépendamment du fuseau horaire du téléphone.
+  static DateTime nowTunis([DateTime? instant]) {
+    final utc = (instant ?? DateTime.now().toUtc()).toUtc();
+    final t = utc.add(tunisUtcOffset);
+    return DateTime(
+      t.year,
+      t.month,
+      t.day,
+      t.hour,
+      t.minute,
+      t.second,
+      t.millisecond,
+    );
+  }
+
+  /// Formate un `DateTime` au format ISO attendu par Spring Boot `LocalDateTime` (`yyyy-MM-dd'T'HH:mm:ss.SSS`).
+  static String formatBackendIso(DateTime dt) {
+    String p2(int n) => n.toString().padLeft(2, '0');
+    String p3(int n) => n.toString().padLeft(3, '0');
+    return '${dt.year.toString().padLeft(4, '0')}-${p2(dt.month)}-${p2(dt.day)}'
+        'T${p2(dt.hour)}:${p2(dt.minute)}:${p2(dt.second)}.${p3(dt.millisecond)}';
+  }
 
   static double parsePrice(dynamic raw) {
     if (raw == null) return 0;
@@ -267,6 +323,17 @@ class XfyFormatters {
     if (raw == null) return null;
     if (raw is DateTime) return raw;
 
+    if (raw is num) {
+      final v = raw.toInt();
+      if (v > 100000000000) {
+        return DateTime.fromMillisecondsSinceEpoch(v, isUtc: true).toLocal();
+      }
+      if (v > 1000000000) {
+        return DateTime.fromMillisecondsSinceEpoch(v * 1000, isUtc: true)
+            .toLocal();
+      }
+    }
+
     if (raw is List && raw.length >= 3) {
       final y = int.tryParse(raw[0].toString());
       final m = int.tryParse(raw[1].toString());
@@ -274,7 +341,8 @@ class XfyFormatters {
       if (y != null && m != null && d != null) {
         final h = raw.length >= 4 ? (int.tryParse(raw[3].toString()) ?? 0) : 0;
         final min = raw.length >= 5 ? (int.tryParse(raw[4].toString()) ?? 0) : 0;
-        return DateTime(y, m, d, h, min);
+        final sec = raw.length >= 6 ? (int.tryParse(raw[5].toString()) ?? 0) : 0;
+        return DateTime(y, m, d, h, min, sec);
       }
     }
 
@@ -355,26 +423,257 @@ class XfyFormatters {
     return null;
   }
 
-  static String formatShortDate(String? rawIso, {String? dayMonth, String? monthYear}) {
-    final parsed = parseDateRobust(rawIso);
+  /// Convertit un horodatage naïf `Africa/Tunis` (UTC+1) renvoyé par le backend XFY
+  /// en heure locale réelle de l'appareil (identique en Tunisie UTC+1, corrigé à l'étranger).
+  static DateTime _tunisWallClockToLocal(
+    int year,
+    int month,
+    int day,
+    int hour,
+    int minute, [
+    int second = 0,
+    int millisecond = 0,
+    int microsecond = 0,
+  ]) {
+    return DateTime.utc(
+      year,
+      month,
+      day,
+      hour,
+      minute,
+      second,
+      millisecond,
+      microsecond,
+    ).subtract(tunisUtcOffset).toLocal();
+  }
+
+  /// Parse l'heure réelle d'arrivée d'une commande (ISO avec ou sans fuseau,
+  /// tableau Spring `[Y,M,D,H,m,s]`, epoch ms/s, ou format `DD/MM/YYYY HH:mm`).
+  /// Indique aussi si une composante horaire (`hasTime`) était présente afin
+  /// de ne jamais afficher un faux `00:00` pour une date seule.
+  static ({DateTime date, bool hasTime})? parseArrivalTimestamp(dynamic raw) {
+    if (raw == null) return null;
+    if (raw is DateTime) {
+      return (date: raw.isUtc ? raw.toLocal() : raw, hasTime: true);
+    }
+
+    if (raw is num) {
+      final v = raw.toInt();
+      if (v > 100000000000) {
+        return (
+          date: DateTime.fromMillisecondsSinceEpoch(v, isUtc: true).toLocal(),
+          hasTime: true,
+        );
+      }
+      if (v > 1000000000) {
+        return (
+          date: DateTime.fromMillisecondsSinceEpoch(v * 1000, isUtc: true)
+              .toLocal(),
+          hasTime: true,
+        );
+      }
+      return null;
+    }
+
+    if (raw is List && raw.length >= 3) {
+      final y = int.tryParse(raw[0].toString());
+      final m = int.tryParse(raw[1].toString());
+      final d = int.tryParse(raw[2].toString());
+      if (y != null && m != null && d != null) {
+        if (raw.length >= 5) {
+          final h = int.tryParse(raw[3].toString()) ?? 0;
+          final min = int.tryParse(raw[4].toString()) ?? 0;
+          final sec =
+              raw.length >= 6 ? (int.tryParse(raw[5].toString()) ?? 0) : 0;
+          return (
+            date: _tunisWallClockToLocal(y, m, d, h, min, sec),
+            hasTime: true,
+          );
+        }
+        return (date: DateTime(y, m, d), hasTime: false);
+      }
+      return null;
+    }
+
+    var s = raw.toString().trim();
+    if (s.isEmpty ||
+        s == 'Non spécifié' ||
+        s == 'Non specifie' ||
+        s == 'null' ||
+        s == 'undefined' ||
+        s == 'N/A') {
+      return null;
+    }
+
+    // Epoch sous forme de chaîne numérique (10 ou 13 chiffres)
+    final numericEpoch = int.tryParse(s);
+    if (numericEpoch != null) {
+      if (s.length >= 12) {
+        return (
+          date: DateTime.fromMillisecondsSinceEpoch(numericEpoch, isUtc: true)
+              .toLocal(),
+          hasTime: true,
+        );
+      }
+      if (s.length == 10) {
+        return (
+          date: DateTime.fromMillisecondsSinceEpoch(
+            numericEpoch * 1000,
+            isUtc: true,
+          ).toLocal(),
+          hasTime: true,
+        );
+      }
+    }
+
+    // Format français DD/MM/YYYY ou DD/MM/YYYY HH:mm(:ss)
+    if (s.contains('/')) {
+      final spaceParts = s.split(_wsRe);
+      if (spaceParts.isNotEmpty && spaceParts[0].contains('/')) {
+        final dateParts = spaceParts[0].split('/');
+        if (dateParts.length == 3) {
+          final day = int.tryParse(dateParts[0]);
+          final month = int.tryParse(dateParts[1]);
+          final year = int.tryParse(dateParts[2]);
+          if (day != null &&
+              month != null &&
+              year != null &&
+              year >= 2000 &&
+              month >= 1 &&
+              month <= 12 &&
+              day >= 1 &&
+              day <= 31) {
+            if (spaceParts.length >= 2 && spaceParts[1].contains(':')) {
+              final timeParts = spaceParts[1].split(':');
+              final hours = int.tryParse(timeParts[0]) ?? 0;
+              final minutes =
+                  timeParts.length >= 2 ? (int.tryParse(timeParts[1]) ?? 0) : 0;
+              final seconds =
+                  timeParts.length >= 3 ? (int.tryParse(timeParts[2]) ?? 0) : 0;
+              return (
+                date: _tunisWallClockToLocal(
+                  year,
+                  month,
+                  day,
+                  hours,
+                  minutes,
+                  seconds,
+                ),
+                hasTime: true,
+              );
+            }
+            return (date: DateTime(year, month, day), hasTime: false);
+          }
+        }
+      }
+    }
+
+    // Date pure YYYY-MM-DD (sans heure)
+    if (s.length == 10) {
+      final pureDate = _pureYmdRe.firstMatch(s);
+      if (pureDate != null) {
+        return (
+          date: DateTime(
+            int.parse(pureDate.group(1)!),
+            int.parse(pureDate.group(2)!),
+            int.parse(pureDate.group(3)!),
+          ),
+          hasTime: false,
+        );
+      }
+    }
+
+    if (s.contains(' ') && !s.contains('T')) {
+      s = s.replaceFirst(' ', 'T');
+    }
+
+    final parsed = DateTime.tryParse(s);
     if (parsed != null) {
-      final now = DateTime.now();
-      final hh = parsed.hour.toString().padLeft(2, '0');
-      final mm = parsed.minute.toString().padLeft(2, '0');
-      if (parsed.year == now.year &&
-          parsed.month == now.month &&
-          parsed.day == now.day) {
-        return "Aujourd'hui • $hh:$mm";
+      final hasTime = s.contains(':');
+      if (!hasTime) {
+        return (
+          date: DateTime(parsed.year, parsed.month, parsed.day),
+          hasTime: false,
+        );
       }
+      final hasExplicitTz = parsed.isUtc || _tzSuffixRe.hasMatch(s);
+      if (hasExplicitTz) {
+        return (date: parsed.toLocal(), hasTime: true);
+      }
+      // Horodatage naïf `LocalDateTime` du serveur XFY (en heure de Tunisie UTC+1)
+      return (
+        date: _tunisWallClockToLocal(
+          parsed.year,
+          parsed.month,
+          parsed.day,
+          parsed.hour,
+          parsed.minute,
+          parsed.second,
+          parsed.millisecond,
+          parsed.microsecond,
+        ),
+        hasTime: true,
+      );
+    }
+
+    final prefix = _prefixYmdRe.firstMatch(s);
+    if (prefix != null) {
+      return (
+        date: DateTime(
+          int.parse(prefix.group(1)!),
+          int.parse(prefix.group(2)!),
+          int.parse(prefix.group(3)!),
+        ),
+        hasTime: false,
+      );
+    }
+
+    return null;
+  }
+
+  static String formatShortDate(
+    String? rawIso, {
+    String? createdAt,
+    String? dateCommande,
+    String? dayMonth,
+    String? monthYear,
+    DateTime? nowOverride,
+  }) {
+    ({DateTime date, bool hasTime})? best;
+    for (final candidate in [rawIso, createdAt, dateCommande]) {
+      final parsed = parseArrivalTimestamp(candidate);
+      if (parsed == null) continue;
+      if (parsed.hasTime) {
+        best = parsed;
+        break;
+      }
+      best ??= parsed;
+    }
+
+    if (best != null) {
+      final parsed = best.date;
+      final now = nowOverride ?? DateTime.now();
       final yesterday = now.subtract(const Duration(days: 1));
-      if (parsed.year == yesterday.year &&
+      final isToday = parsed.year == now.year &&
+          parsed.month == now.month &&
+          parsed.day == now.day;
+      final isYesterday = parsed.year == yesterday.year &&
           parsed.month == yesterday.month &&
-          parsed.day == yesterday.day) {
-        return 'Hier • $hh:$mm';
-      }
+          parsed.day == yesterday.day;
+
       final dd = parsed.day.toString().padLeft(2, '0');
       final mo = parsed.month.toString().padLeft(2, '0');
-      return '$dd/$mo • $hh:$mm';
+      final dayLabel = isToday
+          ? "Aujourd'hui"
+          : (isYesterday ? 'Hier' : '$dd/$mo');
+
+      if (!best.hasTime) {
+        return dayLabel;
+      }
+
+      final hh = parsed.hour.toString().padLeft(2, '0');
+      final mm = parsed.minute.toString().padLeft(2, '0');
+      return '$dayLabel • $hh:$mm';
     }
     if (dayMonth != null && dayMonth.isNotEmpty) {
       return dayMonth;
@@ -472,6 +771,43 @@ class XfyFormatters {
   static String cleanPhone(String? raw) {
     if (raw == null) return '';
     return raw.replaceAll(RegExp(r'[^\d+]'), '');
+  }
+
+  /// Normalise un numéro tunisien vers ses 8 chiffres locaux (retire `+216`, `00216`, espaces, tirets).
+  static String normalizeTunisianPhone(String? raw) {
+    var digits = (raw ?? '').replaceAll(RegExp(r'\D'), '');
+    if (digits.startsWith('00216') && digits.length >= 13) {
+      digits = digits.substring(5);
+    } else if (digits.startsWith('216') && digits.length >= 11) {
+      digits = digits.substring(3);
+    }
+    return digits;
+  }
+
+  /// Vérifie si un numéro est un numéro tunisien valide (exactement 8 chiffres commençant par 2, 3, 4, 5, 7 ou 9).
+  static bool isValidTunisianPhone(String? raw) {
+    final digits = normalizeTunisianPhone(raw);
+    return _tunisianPhoneRe.hasMatch(digits);
+  }
+
+  /// Validateur de formulaire Flutter pour les numéros de téléphone tunisiens.
+  static String? validateTunisianPhone(String? raw, {bool required = true}) {
+    final trimmed = (raw ?? '').trim();
+    if (trimmed.isEmpty) {
+      return required ? 'Numéro de téléphone requis' : null;
+    }
+    // Refuser les lettres si l'utilisateur a collé du texte invalide
+    if (RegExp(r'[a-zA-Z]').hasMatch(trimmed)) {
+      return 'Chiffres uniquement';
+    }
+    final digits = normalizeTunisianPhone(trimmed);
+    if (digits.length != 8) {
+      return '8 chiffres exacts requis';
+    }
+    if (!_tunisianPhoneRe.hasMatch(digits)) {
+      return 'Numéro tunisien invalide (2, 3, 4, 5, 7 ou 9)';
+    }
+    return null;
   }
 
   static String tunisianWhatsAppNumber(String? raw) {

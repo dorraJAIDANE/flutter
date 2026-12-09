@@ -6,11 +6,14 @@ class ProductVariantModel {
     required this.price,
     required this.stock,
     this.variantName,
+    this.productName,
+    this.slug,
     this.sku,
     this.option1,
     this.option2,
     this.option3,
     this.imageUrl,
+    this.hasOwnVariantImage = false,
     this.produitId,
     this.afficherRuptureStockZero = false,
   });
@@ -20,11 +23,14 @@ class ProductVariantModel {
   final double price;
   final int stock;
   final String? variantName;
+  final String? productName;
+  final String? slug;
   final String? sku;
   final String? option1;
   final String? option2;
   final String? option3;
   final String? imageUrl;
+  final bool hasOwnVariantImage;
   final int? produitId;
   final bool afficherRuptureStockZero;
 
@@ -45,16 +51,31 @@ class ProductVariantModel {
 
   String? get resolvedImageUrl => ApiConstants.resolveImageUrl(imageUrl);
 
-  ProductVariantModel copyWith({int? stock}) => ProductVariantModel(
+  ProductVariantModel copyWith({
+    int? stock,
+    String? variantName,
+    String? productName,
+    String? slug,
+    String? sku,
+    String? option1,
+    String? option2,
+    String? option3,
+    String? imageUrl,
+    bool? hasOwnVariantImage,
+  }) =>
+      ProductVariantModel(
         id: id,
         price: price,
         stock: stock ?? this.stock,
-        variantName: variantName,
-        sku: sku,
-        option1: option1,
-        option2: option2,
-        option3: option3,
-        imageUrl: imageUrl,
+        variantName: variantName ?? this.variantName,
+        productName: productName ?? this.productName,
+        slug: slug ?? this.slug,
+        sku: sku ?? this.sku,
+        option1: option1 ?? this.option1,
+        option2: option2 ?? this.option2,
+        option3: option3 ?? this.option3,
+        imageUrl: imageUrl ?? this.imageUrl,
+        hasOwnVariantImage: hasOwnVariantImage ?? this.hasOwnVariantImage,
         produitId: produitId,
         afficherRuptureStockZero: afficherRuptureStockZero,
       );
@@ -78,21 +99,33 @@ class ProductVariantModel {
         _parseNullableInt(json['stock']) ??
         0;
 
-    final img = (json['imageUrl'] ??
-            json['productImage'] ??
-            json['product_image'])
-        ?.toString();
+    final ownImgRaw = json['imageUrl']?.toString().trim();
+    final hasOwn = ownImgRaw != null &&
+        ownImgRaw.isNotEmpty &&
+        ownImgRaw.toLowerCase() != 'null';
+    final fallbackImgRaw =
+        (json['productImage'] ?? json['product_image'])?.toString().trim();
+    final img = hasOwn
+        ? ownImgRaw
+        : (fallbackImgRaw != null &&
+                fallbackImgRaw.isNotEmpty &&
+                fallbackImgRaw.toLowerCase() != 'null'
+            ? fallbackImgRaw
+            : null);
 
     return ProductVariantModel(
       id: (json['id'] ?? '').toString(),
       price: _parseDouble(json['price']),
       stock: stockVal,
       variantName: (json['variantName'] ?? json['variant_name'])?.toString(),
+      productName: (json['productName'] ?? json['product_name'])?.toString(),
+      slug: json['slug']?.toString(),
       sku: json['sku']?.toString(),
       option1: json['option1']?.toString(),
       option2: json['option2']?.toString(),
       option3: json['option3']?.toString(),
       imageUrl: img,
+      hasOwnVariantImage: hasOwn,
       produitId: _parseNullableInt(json['produitId'] ?? json['produit_id']),
       afficherRuptureStockZero: json['afficherRuptureStockZero'] == true ||
           json['afficher_rupture_stock_zero'] == true,
