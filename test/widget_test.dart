@@ -953,12 +953,21 @@ void main() {
     // 4. manualTotal persists in update payload
     final edited = OrderModel.fromJson({
       'id': 9001,
+      'reference': 'CMD-66E163',
       'nom': 'Hedi',
       'phoneNumber': '29123456',
       'status': 'en_cours',
       'total': 75.0,
       'manualTotal': true,
     });
+    expect(edited.displayCode, 'CMD-66E163');
+    final withoutRef = OrderModel.fromJson({
+      'id': 9002,
+      'nom': 'Hedi',
+      'phoneNumber': '29123456',
+      'status': 'en_cours',
+    });
+    expect(withoutRef.displayCode, 'CMD-9002');
     final payload = edited.copyWith(total: 60.0, manualTotal: true).toUpdatePayload();
     expect(payload['total'], 60.0);
     expect(payload['manualTotal'], isTrue);

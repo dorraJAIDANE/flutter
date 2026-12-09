@@ -166,7 +166,7 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
         builder: (ctx) => AlertDialog(
           title: const Text('Confirmer l\'encaissement ?'),
           content: Text(
-            'Passer la commande #${_order.id} en "Encaissée" ? Elle sera comptabilisée comme livrée dans vos statistiques.',
+            'Passer la commande ${_order.displayCode} en "Encaissée" ? Elle sera comptabilisée comme livrée dans vos statistiques.',
           ),
           actions: [
             TextButton(
@@ -232,7 +232,7 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
         SnackBar(
           content: Text(
             cancelAtCarrier
-                ? 'Commande #${_order.id} annulée (transporteur notifié)'
+                ? 'Commande ${_order.displayCode} annulée (transporteur notifié)'
                 : 'Statut mis à jour : ${XfyFormatters.statusMeta(newStatus).label}',
           ),
         ),
@@ -333,7 +333,7 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
       builder: (ctx) => AlertDialog(
         title: const Text('Supprimer la commande ?'),
         content: Text(
-          'Voulez-vous vraiment supprimer la commande #${_order.id} de ${_order.nom} ?',
+          'Voulez-vous vraiment supprimer la commande ${_order.displayCode} de ${_order.nom} ?',
         ),
         actions: [
           TextButton(
@@ -357,7 +357,7 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
       if (!mounted) return;
       Navigator.pop(context);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Commande #${_order.id} supprimée')),
+        SnackBar(content: Text('Commande ${_order.displayCode} supprimée')),
       );
     } catch (e) {
       if (!mounted) return;
@@ -434,7 +434,7 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
                               ],
                               Flexible(
                                 child: Text(
-                                  'Commande #${_order.reference?.isNotEmpty == true ? _order.reference : _order.id}',
+                                  'Commande ${_order.displayCode}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
@@ -649,7 +649,7 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
                                 onTap: () => showXfyImageLightbox(
                                   context,
                                   source: captureSrc,
-                                  title: 'Capture • Commande #${_order.id}',
+                                  title: 'Capture • Commande ${_order.displayCode}',
                                   subtitle: _order.nom,
                                 ),
                               ),

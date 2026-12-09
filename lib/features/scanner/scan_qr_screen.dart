@@ -546,7 +546,7 @@ class _ScanQrScreenState extends State<ScanQrScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              '#${o.id} • ${o.nom}',
+                              '${o.displayCode} • ${o.nom}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
@@ -729,7 +729,7 @@ class _ScanQrScreenState extends State<ScanQrScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Commande #${order.id}',
+                            'Commande ${order.displayCode}',
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 18,
@@ -850,7 +850,7 @@ class _ScanQrScreenState extends State<ScanQrScreen> {
                                 : () => XfyFormatters.launchWhatsApp(
                                       order.phoneNumber,
                                       message:
-                                          'Bonjour ${order.nom}, concernant votre commande #${order.id}.',
+                                          'Bonjour ${order.nom}, concernant votre commande ${order.displayCode}.',
                                     ),
                             icon: const Icon(Icons.chat_rounded, size: 18),
                             label: const Text('WhatsApp'),

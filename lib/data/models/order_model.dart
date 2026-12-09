@@ -471,9 +471,18 @@ class OrderModel {
     return _cachedLocationLabel = 'Adresse non précisée';
   }
 
+  /// Code commande public (`CMD-XXXXXX`), utilisé partout dans l'interface à la place de l'ID SQL interne.
+  String get displayCode {
+    final ref = reference?.trim();
+    if (ref != null && ref.isNotEmpty && ref.toLowerCase() != 'null') {
+      return ref;
+    }
+    return 'CMD-$id';
+  }
+
   /// Chaîne concaténée en minuscules pour filtrage O(1) sans allocations répétées.
   String get searchBlob => _cachedSearchBlob ??=
-      '$nom $phoneNumber $id ${reference ?? ''} ${produit ?? ''} ${numeroBordereau ?? ''} ${statutIntigo ?? ''} ${deliveryCompany ?? ''} $locationLabel'
+      '$nom $phoneNumber $displayCode $id ${reference ?? ''} ${produit ?? ''} ${numeroBordereau ?? ''} ${statutIntigo ?? ''} ${deliveryCompany ?? ''} $locationLabel'
           .toLowerCase();
 
   /// Horodatage d'arrivée réel parsé (avec détection heure présente vs date seule).

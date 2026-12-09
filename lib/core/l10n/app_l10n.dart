@@ -197,7 +197,7 @@ class AppL10n {
     'orders_empty_date':
         'Essayez une autre date ou appuyez sur "Toutes dates".',
     'orders_empty_all': 'Appuyez sur "+ Nouvelle" pour créer une commande.',
-    'order_status_title': 'Statut commande #{id}',
+    'order_status_title': 'Statut commande {id}',
 
     // Products
     'products_title': 'Produits & Stock',
@@ -490,7 +490,7 @@ class AppL10n {
     'orders_empty_title': 'No orders match this filter',
     'orders_empty_date': 'Try another date or tap "All dates".',
     'orders_empty_all': 'Tap "+ New" to create an order.',
-    'order_status_title': 'Order #{id} status',
+    'order_status_title': 'Order {id} status',
 
     // Products
     'products_title': 'Products & Stock',
@@ -779,7 +779,7 @@ class AppL10n {
     'orders_empty_title': 'لا توجد طلبات لهذا الفلتر',
     'orders_empty_date': 'جرّب تاريخاً آخر أو اضغط على "كل التواريخ".',
     'orders_empty_all': 'اضغط على "+ جديد" لإضافة طلب.',
-    'order_status_title': 'حالة الطلب #{id}',
+    'order_status_title': 'حالة الطلب {id}',
 
     // Products
     'products_title': 'المنتجات والمخزون',

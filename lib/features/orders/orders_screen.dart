@@ -418,7 +418,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  AppL10n.t('order_status_title', {'id': '${order.id}'}),
+                  AppL10n.t('order_status_title', {'id': order.displayCode}),
                   style: const TextStyle(
                     fontSize: 17,
                     fontWeight: FontWeight.w800,
@@ -505,7 +505,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
         builder: (ctx) => AlertDialog(
           title: const Text('Confirmer l\'encaissement ?'),
           content: Text(
-            'Passer la commande #${order.id} en "Encaissée" ? Elle sera comptabilisée comme livrée dans vos statistiques.',
+            'Passer la commande ${order.displayCode} en "Encaissée" ? Elle sera comptabilisée comme livrée dans vos statistiques.',
           ),
           actions: [
             TextButton(
@@ -534,7 +534,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
         builder: (ctx) => AlertDialog(
           title: const Text('Annuler la commande & le colis ?'),
           content: Text(
-            'La commande #${order.id} a un bordereau (${order.numeroBordereau}). Annuler aussi le colis auprès de $carrierName ?',
+            'La commande ${order.displayCode} a un bordereau (${order.numeroBordereau}). Annuler aussi le colis auprès de $carrierName ?',
           ),
           actions: [
             TextButton(
@@ -565,8 +565,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
         SnackBar(
           content: Text(
             cancelCarrier
-                ? 'Commande #${order.id} annulée (transporteur notifié)'
-                : 'Commande #${order.id} → $label',
+                ? 'Commande ${order.displayCode} annulée (transporteur notifié)'
+                : 'Commande ${order.displayCode} → $label',
           ),
         ),
       );
@@ -1463,7 +1463,7 @@ class _OrderCard extends StatelessWidget {
                                 )
                               : null,
                           child: Text(
-                            '#${order.id}',
+                            order.displayCode,
                             style: TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w800,
@@ -1593,7 +1593,7 @@ class _OrderCard extends StatelessWidget {
                               context,
                               source: previewImageSource!,
                               title: isCapturePreview
-                                  ? 'Capture • Commande #${order.id}'
+                                  ? 'Capture • Commande ${order.displayCode}'
                                   : (order.produit ?? 'Produit'),
                               subtitle: order.nom,
                             ),

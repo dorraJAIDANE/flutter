@@ -2014,7 +2014,7 @@ class _RecentOrderTile extends StatelessWidget {
                   Row(
                     children: [
                       Text(
-                        '#${order.id}',
+                        order.displayCode,
                         style: const TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w800,

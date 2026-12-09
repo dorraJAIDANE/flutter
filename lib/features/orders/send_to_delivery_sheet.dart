@@ -489,7 +489,7 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
         if (!mounted) return;
         Navigator.pop<({OrderModel order, String message})>(
           context,
-          (order: saved, message: 'Commande #${saved.id} enregistrée'),
+          (order: saved, message: 'Commande ${saved.displayCode} enregistrée'),
         );
       }
     } catch (e) {
@@ -557,8 +557,8 @@ class _SendToDeliverySheetState extends State<SendToDeliverySheet> {
                         children: [
                           Text(
                             widget.dispatchMode
-                                ? 'Expédier la commande #${widget.order.id}'
-                                : 'Modifier la commande #${widget.order.id}',
+                                ? 'Expédier la commande ${widget.order.displayCode}'
+                                : 'Modifier la commande ${widget.order.displayCode}',
                             style: const TextStyle(
                               fontSize: 17,
                               fontWeight: FontWeight.w800,

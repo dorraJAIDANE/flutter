@@ -211,7 +211,7 @@ class OrderWebTools {
               bytes: dl.bytes,
               fileName: dl.fileName,
               mimeType: dl.mimeType,
-              text: 'Bordereau #${o.numeroBordereau ?? o.id}',
+              text: 'Bordereau ${o.numeroBordereau ?? o.displayCode}',
             );
             done++;
           }
@@ -610,7 +610,12 @@ class _BatchSendToDeliverySheetState extends State<_BatchSendToDeliverySheet> {
                             ),
                             const SizedBox(height: 10),
                             ..._report!.items.map(
-                              (it) => Padding(
+                              (it) {
+                                final code = allSel
+                                    .where((o) => o.id == it.orderId)
+                                    .map((o) => o.displayCode)
+                                    .firstOrNull ?? 'CMD-${it.orderId}';
+                                return Padding(
                                 padding: const EdgeInsets.only(bottom: 6),
                                 child: Row(
                                   children: [
@@ -627,8 +632,8 @@ class _BatchSendToDeliverySheetState extends State<_BatchSendToDeliverySheet> {
                                     Expanded(
                                       child: Text(
                                         it.success
-                                            ? '#${it.orderId} → ${it.tracking ?? 'Envoyé'}'
-                                            : '#${it.orderId} → ${it.error ?? 'Échec'}',
+                                            ? '$code → ${it.tracking ?? 'Envoyé'}'
+                                            : '$code → ${it.error ?? 'Échec'}',
                                         style: const TextStyle(
                                           fontSize: 12.5,
                                           fontWeight: FontWeight.w600,
@@ -637,7 +642,8 @@ class _BatchSendToDeliverySheetState extends State<_BatchSendToDeliverySheet> {
                                     ),
                                   ],
                                 ),
-                              ),
+                              );
+                              },
                             ),
                           ],
                         ),
@@ -729,7 +735,7 @@ class _BatchSendToDeliverySheetState extends State<_BatchSendToDeliverySheet> {
                                         CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                        '#${o.id} • ${o.nom}',
+                                        '${o.displayCode} • ${o.nom}',
                                         style: const TextStyle(
                                           fontWeight: FontWeight.w800,
                                           fontSize: 13,
@@ -782,7 +788,7 @@ class _BatchSendToDeliverySheetState extends State<_BatchSendToDeliverySheet> {
                                         CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                        '#${o.id} • ${o.nom}',
+                                        '${o.displayCode} • ${o.nom}',
                                         style: const TextStyle(
                                           fontWeight: FontWeight.w800,
                                           fontSize: 13,
@@ -843,7 +849,7 @@ class _BatchSendToDeliverySheetState extends State<_BatchSendToDeliverySheet> {
                             border: Border.all(color: XfyColors.border),
                           ),
                           child: Text(
-                            'Ignorées (${skipped.length}) : déjà expédiées, encaissées ou annulées (${skipped.map((e) => '#${e.id}').join(', ')}).',
+                            'Ignorées (${skipped.length}) : déjà expédiées, encaissées ou annulées (${skipped.map((e) => e.displayCode).join(', ')}).',
                             style: const TextStyle(
                               fontSize: 12,
                               color: XfyColors.inkSecondary,
@@ -1314,7 +1320,7 @@ class _ExchangeActionsSheetState extends State<_ExchangeActionsSheet> {
         );
       }
       _showMsg(
-        'Nouvelle commande d\'échange #${created.id} créée avec succès.',
+        'Nouvelle commande d\'échange ${created.displayCode} créée avec succès.',
         bg: XfyColors.emerald,
       );
     } catch (e) {
@@ -1378,7 +1384,7 @@ class _ExchangeActionsSheetState extends State<_ExchangeActionsSheet> {
                       children: [
                         Text(
                           isAlreadyExchange
-                              ? 'Commande d\'Échange #${order.id}'
+                              ? 'Commande d\'Échange ${order.displayCode}'
                               : 'Marquer Échange',
                           style: const TextStyle(
                             fontSize: 17,
@@ -1387,7 +1393,7 @@ class _ExchangeActionsSheetState extends State<_ExchangeActionsSheet> {
                           ),
                         ),
                         Text(
-                          '#${order.id} • ${order.nom}${order.hasBordereau ? ' • ${order.numeroBordereau}' : ''}',
+                          '${order.displayCode} • ${order.nom}${order.hasBordereau ? ' • ${order.numeroBordereau}' : ''}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
@@ -1448,8 +1454,8 @@ class _ExchangeActionsSheetState extends State<_ExchangeActionsSheet> {
                       const SizedBox(height: 4),
                       Text(
                         order.hasBordereau
-                            ? 'La commande #${order.id} sera dupliquée en nouvelle commande « En cours » marquée Échange avec son ancien bordereau (${order.numeroBordereau}). Vous pourrez ensuite changer les produits et le total COD.'
-                            : 'La commande #${order.id} sera dupliquée en nouvelle commande « En cours » marquée Échange. Vous pourrez ensuite changer les produits et le total COD avant l\'expédition.',
+                            ? 'La commande ${order.displayCode} sera dupliquée en nouvelle commande « En cours » marquée Échange avec son ancien bordereau (${order.numeroBordereau}). Vous pourrez ensuite changer les produits et le total COD.'
+                            : 'La commande ${order.displayCode} sera dupliquée en nouvelle commande « En cours » marquée Échange. Vous pourrez ensuite changer les produits et le total COD avant l\'expédition.',
                         style: const TextStyle(
                           fontSize: 12,
                           color: Color(0xFF92400E),
@@ -1523,7 +1529,7 @@ class _ExchangeActionsSheetState extends State<_ExchangeActionsSheet> {
                               );
                             }
                             _showMsg(
-                              'Statut d\'échange retiré de la commande #${order.id}.',
+                              'Statut d\'échange retiré de la commande ${order.displayCode}.',
                             );
                           } catch (e) {
                             if (mounted) setState(() => _working = false);
@@ -1762,7 +1768,7 @@ class _QuickMessagesSheetState extends State<_QuickMessagesSheet> {
   void initState() {
     super.initState();
     _customCtrl.text =
-        'Bonjour ${widget.order.nom}, nous vous contactons au sujet de votre commande #${widget.order.reference ?? widget.order.id}.';
+        'Bonjour ${widget.order.nom}, nous vous contactons au sujet de votre commande ${widget.order.displayCode}.';
     _load();
   }
 
