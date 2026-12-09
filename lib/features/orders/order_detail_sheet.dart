@@ -845,11 +845,25 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
 
                     const SizedBox(height: 12),
 
-                    // 3b. Outils Web Commande (Déplacer, Échange, Couleur, Bordereau, Pickup First)
+                    // 3b. Outils Web Commande (Couleur en premier, puis Déplacer, Échange, Bordereau, Pickup First)
                     Wrap(
                       spacing: 8,
                       runSpacing: 8,
                       children: [
+                        _DetailToolChip(
+                          icon: Icons.palette_outlined,
+                          label: 'Couleur',
+                          color: const Color(0xFF7C3AED),
+                          swatchColor: _order.parsedColor,
+                          onTap: () async {
+                            final changed = await showColorPaletteSheet(
+                              context,
+                              widget.state,
+                              [_order],
+                            );
+                            if (changed) _syncOrderFromState();
+                          },
+                        ),
                         _DetailToolChip(
                           icon: Icons.event_repeat_rounded,
                           label: 'Déplacer',
@@ -885,20 +899,6 @@ class _OrderDetailSheetState extends State<OrderDetailSheet> {
                             } else if (res.changed) {
                               _syncOrderFromState();
                             }
-                          },
-                        ),
-                        _DetailToolChip(
-                          icon: Icons.palette_outlined,
-                          label: 'Couleur',
-                          color: const Color(0xFF7C3AED),
-                          swatchColor: _order.parsedColor,
-                          onTap: () async {
-                            final changed = await showColorPaletteSheet(
-                              context,
-                              widget.state,
-                              [_order],
-                            );
-                            if (changed) _syncOrderFromState();
                           },
                         ),
                         if (_order.hasBordereau)

@@ -25,8 +25,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
   final _searchCtrl = TextEditingController();
   String _selectedStatus = 'all';
 
-  // Filtre de date : 'all' | 'today' | 'yesterday' | 'single_day' | '7days' | 'month' | 'custom'
-  String _datePreset = 'all';
+  // Filtre de date : 'today' (par défaut) | 'all' | 'yesterday' | 'single_day' | '7days' | 'month' | 'custom'
+  String _datePreset = 'today';
   DateTime? _singleDayDate;
   DateTimeRange? _customDateRange;
 
@@ -159,15 +159,16 @@ class _OrdersScreenState extends State<OrdersScreen> {
   }
 
   void _ensureFilteredCache(List<OrderModel> all) {
+    final now = DateTime.now();
+    final todayKey = '${now.year}-${now.month}-${now.day}';
     final q = _searchCtrl.text.trim().toLowerCase();
     final baseKey =
-        '${widget.state.ordersVersion}_${_datePreset}_${_singleDayDate?.millisecondsSinceEpoch}_${_customDateRange?.start.millisecondsSinceEpoch}_${_customDateRange?.end.millisecondsSinceEpoch}_$q';
+        '${widget.state.ordersVersion}_${todayKey}_${_datePreset}_${_singleDayDate?.millisecondsSinceEpoch}_${_customDateRange?.start.millisecondsSinceEpoch}_${_customDateRange?.end.millisecondsSinceEpoch}_$q';
 
     if (_cachedBaseKey != baseKey) {
       final filtered = <OrderModel>[];
       final counts = <String, int>{};
 
-      final now = DateTime.now();
       final todayStart = DateTime(now.year, now.month, now.day);
       final yesterdayStart = todayStart.subtract(const Duration(days: 1));
       final sevenDaysStart = todayStart.subtract(const Duration(days: 6));
@@ -702,7 +703,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
             ),
           ),
 
-          // 2. Filtre DATE (Calendrier & Jour précis au tout début, puis Toutes, Aujourd'hui, Hier, 7 jours, Ce mois)
+          // 2. Filtre DATE (Calendrier, Jour précis, Aujourd'hui actif par défaut, Hier, Toutes, 7 jours, Ce mois)
           Container(
             color: XfyColors.surface,
             padding: const EdgeInsets.only(bottom: 8),
@@ -725,16 +726,6 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     onTap: _pickSingleDay,
                   ),
                   _DateFilterPill(
-                    label: AppL10n.t('orders_all_dates'),
-                    icon: Icons.all_inclusive_rounded,
-                    selected: _datePreset == 'all',
-                    onTap: () => setState(() {
-                      _datePreset = 'all';
-                      _singleDayDate = null;
-                      _customDateRange = null;
-                    }),
-                  ),
-                  _DateFilterPill(
                     label: AppL10n.t('period_today'),
                     selected: _datePreset == 'today',
                     onTap: () => setState(() => _datePreset = 'today'),
@@ -743,6 +734,16 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     label: AppL10n.t('period_yesterday'),
                     selected: _datePreset == 'yesterday',
                     onTap: () => setState(() => _datePreset = 'yesterday'),
+                  ),
+                  _DateFilterPill(
+                    label: AppL10n.t('orders_all_dates'),
+                    icon: Icons.all_inclusive_rounded,
+                    selected: _datePreset == 'all',
+                    onTap: () => setState(() {
+                      _datePreset = 'all';
+                      _singleDayDate = null;
+                      _customDateRange = null;
+                    }),
                   ),
                   _DateFilterPill(
                     label: AppL10n.t('period_7days'),
@@ -882,7 +883,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
             ),
           ),
 
-          // Barre horizontale des outils Web (100% parité)
+          // Barre horizontale des outils Web (Couleur en premier)
           Container(
             color: XfyColors.surface,
             padding: const EdgeInsets.only(top: 4, bottom: 9),
@@ -892,6 +893,19 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 14),
                 children: [
+                  _WebActionButton(
+                    icon: Icons.palette_outlined,
+                    label: 'Couleur',
+                    color: const Color(0xFF7C3AED),
+                    onTap: () async {
+                      final ok = await showColorPaletteSheet(
+                        context,
+                        widget.state,
+                        selectedOrders,
+                      );
+                      if (ok && mounted) _clearSelection();
+                    },
+                  ),
                   _WebActionButton(
                     icon: Icons.local_shipping_rounded,
                     label: selectedCount > 0
@@ -976,19 +990,6 @@ class _OrdersScreenState extends State<OrdersScreen> {
                       selectedOrders.isNotEmpty ? selectedOrders : visible,
                       isSelection: selectedOrders.isNotEmpty,
                     ),
-                  ),
-                  _WebActionButton(
-                    icon: Icons.palette_outlined,
-                    label: 'Couleur',
-                    color: const Color(0xFF7C3AED),
-                    onTap: () async {
-                      final ok = await showColorPaletteSheet(
-                        context,
-                        widget.state,
-                        selectedOrders,
-                      );
-                      if (ok && mounted) _clearSelection();
-                    },
                   ),
                   if (selectedCount > 0)
                     _WebActionButton(
